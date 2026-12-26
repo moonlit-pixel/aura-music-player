@@ -1,0 +1,10 @@
+{
+  "id": "aura-music-player",
+  "name": "Aura Music Player",
+  "version": "0.1.2",
+  "minAppVersion": "1.5.0",
+  "description": "A persistent, customizable music player with playlists and note-embedded controls.",
+  "author": "moonlit-pixel",
+  "isDesktopOnly": false,
+  "authorUrl": "https://github.com/moonlit-pixel"
+}
