@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.1.4
+- Releases are now built by GitHub Actions from a committed lockfile, with artifact attestations.
+
 ## 0.1.3
 - Fixed the review findings. Requires Obsidian 1.7.2 or later.
 - Settings now appear in Obsidian's settings search.

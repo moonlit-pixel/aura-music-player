@@ -3,3 +3,4 @@ lib/
 .DS_Store
 .obsidian/
 *.log
+main.js

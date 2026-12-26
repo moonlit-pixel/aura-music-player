@@ -1,7 +1,7 @@
 {
   "id": "aura-music-player",
   "name": "Aura Music Player",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "minAppVersion": "1.7.2",
   "description": "A persistent, customizable music player with playlists and note-embedded controls.",
   "author": "moonlit-pixel",
