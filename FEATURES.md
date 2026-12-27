@@ -1,6 +1,19 @@
-# Aura Music Player 1.8.0: features
+# Aura Music Player 1.9.0: features
 
-A local music player for Obsidian, in the sidebar and inside notes. It needs Obsidian 1.7.2 or newer, needs no account. It uses the network only when you play a YouTube link.
+A local music player for Obsidian, in the sidebar and inside notes. It needs Obsidian 1.7.2 or newer, needs no account. It uses the network only when you play a YouTube link, or search LRCLIB for lyrics after turning that on.
+
+## New in 1.9.0
+
+- **Now Playing tab:** large artwork, blurred background, synced lyrics, star rating, visualizer (bars, waveform, circle), keyboard control (space and arrows).
+- **Sound:** crossfade (0–12 s), five-band equalizer with presets, limiter, bypass, ReplayGain. All off by default.
+- **Lyrics:** `.lrc` and `.txt` files with the song’s name (or in a `lyrics` folder), attach, detach, edit, time-stamp, offset, click a line to seek. Optional LRCLIB search.
+- **Library:** genres, recently added, more tags, edit details inside Aura (files are not changed), tags, ratings, multi-select, extra folders, scan progress and cancel.
+- **Search:** `genre:jazz year:1990..1999 duration:<180 artist:name tag:calm source:vault`, with recent searches.
+- **Playlists:** smart playlists (all or any rules), duplicate, save queue.
+- **Bookmarks:** moments and albums, add to a note, export and import.
+- **Insights:** listening time, top tracks, artists and albums, optional streak, private session, export and reset.
+- **Focus:** Pomodoro with music for work and breaks, history, optional daily-note log.
+- **Notes:** `track:` and `layout: compact` embed options, playlists per folder, log template and heading.
 
 ## Audio formats
 
@@ -117,7 +130,7 @@ You can assign hotkeys to these.
 
 ## Not included
 
-Crossfade, gapless playback, equalizer, volume normalization, synced lyrics, smart playlists, and offline streaming.
+True gapless playback and offline streaming.
 
 ## Scanning storage outside your vault
 

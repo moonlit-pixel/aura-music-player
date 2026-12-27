@@ -86,3 +86,15 @@ assert.deepEqual(sent,['toggle','nextVideo','previousVideo','stopVideo','setVolu
 const run=(s,state)=>{const got=[];const p={getPlayerState:()=>state,playVideo:()=>got.push('play'),pauseVideo:()=>got.push('pause'),setVolume:v=>got.push(v)};new Function('document',s)({getElementById:()=>p});return got};
 assert.deepEqual(run(linkScript('toggle'),1),['pause']);assert.deepEqual(run(linkScript('toggle'),2),['play']);assert.deepEqual(run(linkScript('setVolume',[40]),1),[40]);
 console.log('link control tests passed')},800);
+
+setTimeout(()=>{const A=require('../main.js').default,q=new A(),sent=[];q.saveSoon=()=>{};q.refreshViews=()=>{};q.refreshStatus=()=>{};
+q.audio={currentTime:9,duration:50,paused:true,muted:false,pause(){assert.fail('local audio touched')}};
+q.link={el:{isConnected:true},info:{state:1,time:30,duration:200,muted:false},send:(f,a)=>sent.push(a?f+':'+a.join(','):f),close(){}};
+assert.deepEqual([q.position,q.length,q.playing,q.muted],[30,200,true,false]);
+q.seekBy(10);q.pause();q.toggleMute();q.toggleMute();q.setSpeed=q.setSpeed.bind(q);q.audio.playbackRate=1;q.setSpeed(1.5);q.toggleShuffle();
+assert.deepEqual(sent,['seekTo:40,true','pauseVideo','mute','unMute','setPlaybackRate:1.5','setShuffle:true']);
+assert.equal(q.audio.currentTime,9);console.log('link sync tests passed')},900);
+
+setTimeout(()=>{const A=require('../main.js').default,q=new A();let text='';q.audio={paused:true};q.aura={focusText:''};q.statusEl={setText:t=>text=t};q.refreshProgressDisplays=()=>{};
+q.link={el:{isConnected:true},info:{state:1,time:0,duration:0,muted:false},send(){},close(){}};
+q.refreshStatus();assert.equal(text,'Aura · YouTube');q.link.info.state=2;q.refreshStatus();assert.equal(text,'Aura · Paused');console.log('link status tests passed')},1000);

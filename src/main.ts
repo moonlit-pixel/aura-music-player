@@ -1,7 +1,13 @@
 import {
   App, ItemView, MarkdownPostProcessorContext, MarkdownRenderChild, Notice, Platform,
-  Modal, Plugin, PluginSettingTab, Setting, TFile, TFolder, Vault, WorkspaceLeaf, setIcon
+  Plugin, PluginSettingTab, Setting, TFile, TFolder, Vault, WorkspaceLeaf, setIcon
 } from "obsidian";
+import { AuraModal, Features, SMART, pickFiles } from "./features";
+import { NOW_VIEW, NowPlayingView } from "./nowplaying";
+import { Extra, Meta, appendUnder, cleanExtra, fill, mapPaths, readGain, readMore } from "./logic";
+export { AudioEngine } from "./engine";
+export * from "./logic";
+export { Features, NowPlayingView };
 
 const VIEW_TYPE = "aura-player-view";
 const AUDIO_EXTENSIONS = new Set(["mp3", "m4a", "aac", "wav", "ogg", "opus", "flac", "webm"]);
@@ -25,8 +31,8 @@ const nodeRequire = <T,>(name: string): T => (window as unknown as { require(n: 
 const G = "\u0000"; // marks built-in lists, so no playlist name can collide with them
 const FAVORITES = `${G}Favorites`, RECENT = `${G}recent`, PAGE = 100;
 type RepeatMode = "off" | "one" | "all";
-interface Track { path: string; title: string; artist?: string; album?: string; tagged?: number; mtime?: number; at?: number; duration?: number; favorite?: boolean; plays?: number; lastPlayed?: number; }
-interface Playlist { name: string; tracks: string[]; }
+export interface Track extends Meta { albumGain?: number; path: string; tagged?: number; mtime?: number; at?: number; duration?: number; favorite?: boolean; plays?: number; lastPlayed?: number; added?: number; }
+interface Playlist { name: string; tracks: string[]; folder?: string; }
 interface AuraSettings {
   volume: number; speed: number; autoplay: boolean; rememberPosition: boolean;
   repeat: RepeatMode; audioFolder: string; showStatusBar: boolean; sleepMinutes: number; log: boolean; logFolder: string; resumeMinutes: number;
@@ -34,7 +40,7 @@ interface AuraSettings {
 interface AuraData {
   settings: AuraSettings; tracks: Track[]; playlists: Playlist[]; currentTrack: string;
   position: number; favorites: string[]; history: string[]; queue: string[];
-  shuffle: boolean; context: string; schema?: number;
+  shuffle: boolean; context: string; schema?: number; x: Extra;
 }
 const DEFAULT_SETTINGS: AuraSettings = {
   volume: 0.75, speed: 1, autoplay: false, rememberPosition: true,
@@ -42,11 +48,13 @@ const DEFAULT_SETTINGS: AuraSettings = {
 };
 const DEFAULT_DATA: AuraData = {
   settings: DEFAULT_SETTINGS, tracks: [], playlists: [{ name: "All Music", tracks: [] }, { name: "Focus", tracks: [] }],
-  currentTrack: "", position: 0, favorites: [], history: [], queue: [], shuffle: false, context: ""
+  currentTrack: "", position: 0, favorites: [], history: [], queue: [], shuffle: false, context: "", x: cleanExtra({})
 };
 
 function cloneData<T>(value: T): T { return JSON.parse(JSON.stringify(value)) as T; }
 
+const MIME: Record<string, string> = { mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", wav: "audio/wav", ogg: "audio/ogg", opus: "audio/ogg", flac: "audio/flac", webm: "audio/webm" };
+const dayName = () => { const d = new Date(), two = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`; };
 function formatTime(value: number): string {
   if (!Number.isFinite(value) || value < 0) return "0:00";
   const sec = Math.floor(value);
@@ -169,15 +177,6 @@ function makeButton(parent: HTMLElement, label: string, icon: string, cls: strin
   return button;
 }
 
-class AuraModal extends Modal {
-  constructor(app: App, private heading: string, private build: (el: HTMLElement, close: () => void) => void) { super(app); }
-  onOpen() {
-    this.modalEl.addClass("aura-modal");
-    this.titleEl.setText(this.heading);
-    this.build(this.contentEl, () => this.close());
-  }
-  onClose() { this.contentEl.empty(); }
-}
 function askName(app: App, heading: string, initial: string, submit: (name: string) => void) {
   new AuraModal(app, heading, (el, close) => {
     const input = el.createEl("input", { cls: "aura-search", attr: { type: "text", placeholder: "Playlist name", "aria-label": "Playlist name" } });
@@ -209,17 +208,32 @@ export function linkEmbed(input: string): string | null {
 }
 
 // Runs inside the desktop web view, on YouTube's player element ("toggle" is Aura's own name).
-export function linkScript(func: string, args: number[] = []): string {
+export function linkScript(func: string, args: (number | boolean)[] = []): string {
   return `(()=>{const p=document.getElementById("movie_player");if(!p)return;let f=${JSON.stringify(func)};if(f==="toggle")f=[1,3].includes(p.getPlayerState())?"pauseVideo":"playVideo";p[f]?.(...${JSON.stringify(args)})})()`;
 }
 
-interface LinkControl { el: HTMLElement; send(func: string, args?: number[]): void; close(): void; }
+// What the YouTube player last reported about itself.
+interface LinkInfo { state: number; time: number; duration: number; muted: boolean; index: number; }
+const LINK_STATE = `(()=>{const p=document.getElementById("movie_player");if(!p||!p.getPlayerState){const v=document.querySelector("video");return v?JSON.stringify({state:v.ended?0:v.paused?2:1,time:v.currentTime,duration:v.duration,muted:v.muted}):""}return JSON.stringify({state:p.getPlayerState(),time:p.getCurrentTime(),duration:p.getDuration(),muted:p.isMuted(),index:p.getPlaylistIndex?.()})})()`;
+interface LinkControl { el: HTMLElement; info?: LinkInfo; send(func: string, args?: (number | boolean)[]): void; close(): void; }
 
 export default class AuraPlugin extends Plugin {
   data: AuraData = cloneData(DEFAULT_DATA);
   audio!: HTMLAudioElement;
   link: LinkControl | null = null;
   private get activeLink() { return this.link?.el.isConnected ? this.link : null; }
+  get position() { return this.activeLink ? this.activeLink.info?.time ?? 0 : this.audio.currentTime || 0; }
+  get length() { const n = this.activeLink ? this.activeLink.info?.duration ?? 0 : this.audio.duration; return Number.isFinite(n) ? n : 0; }
+  get playing() { return this.activeLink ? [1, 3].includes(this.activeLink.info?.state ?? -1) : !this.audio.paused; }
+  get muted() { return this.activeLink ? this.activeLink.info?.muted ?? this.audio.muted : this.audio.muted; }
+  seekTo(time: number) {
+    const link = this.activeLink, to = Math.max(0, time);
+    if (!link) { this.audio.currentTime = to; return; }
+    link.send("seekTo", [to, true]);
+    if (link.info) link.info.time = to;
+  }
+  seekBy(seconds: number) { this.seekTo(this.position + seconds); }
+  pause() { if (this.activeLink) this.activeLink.send("pauseVideo"); else this.audio.pause(); }
   sleepTimer: number | null = null;
   statusEl: HTMLElement | null = null;
   statusInterval: number | null = null;
@@ -235,6 +249,7 @@ export default class AuraPlugin extends Plugin {
   private heard = 0;
   private lastTime = 0;
   private logged = false;
+  private openLinks = new Map<() => void, (e: MessageEvent) => void>();
   private wanted = false;
   private queuedTags = 0;
   private sleepEnd = 0;
@@ -246,9 +261,22 @@ export default class AuraPlugin extends Plugin {
   private indexSize = 0;
   private cards = new Map<HTMLElement, boolean>();
   private art = new Map<string, string>();
+  aura = new Features(this);
+  private backup: unknown = null;
+  private scanning = false;
+  private cancelScan = false;
+  private showRemaining = false;
+  get fading() { return this.fade !== null; }
 
   async onload() {
     await this.loadDataSafe();
+    if (this.backup) { // keep the pre-1.9 data, once, before anything is rewritten
+      const copy = `${this.manifest.dir}/data-backup-before-1.9.json`;
+      try { if (!await this.app.vault.adapter.exists(copy)) await this.app.vault.adapter.write(copy, JSON.stringify(this.backup, null, 2)); }
+      catch { new Notice("Aura: could not back up your old data."); }
+      this.backup = null;
+    }
+    this.openList = this.data.x.options.landing;
     this.audio = new Audio();
     this.audio.preload = "metadata";
     this.audio.volume = this.data.settings.volume;
@@ -258,7 +286,19 @@ export default class AuraPlugin extends Plugin {
     this.registerAudioEvents();
 
     this.registerView(VIEW_TYPE, (leaf) => new AuraView(leaf, this));
-    this.addRibbonIcon("audio-lines", "Open Aura Music Player", () => this.activateView());
+    if (this.data.x.options.ribbon) this.addRibbonIcon("audio-lines", "Open Aura Music Player", () => this.activateView());
+    this.registerView(NOW_VIEW, leaf => new NowPlayingView(leaf, this));
+    const more: [string, string, () => void][] = [
+      ["now-playing", "Open Now Playing", () => void this.openNowPlaying()], ["insights", "Open Aura Insights", () => this.aura.insights()],
+      ["smart-playlists", "Smart playlists", () => this.aura.smartLists()], ["playlist-tools", "Playlist tools", () => this.aura.playlistTools()],
+      ["select", "Select songs", () => this.aura.select()], ["bookmarks", "Bookmarks and annotations", () => this.aura.bookmarks()],
+      ["bookmark", "Bookmark this moment", () => this.aura.bookmark()], ["details", "Current track details", () => this.aura.details()],
+      ["lyrics", "Edit lyrics for this track", () => this.aura.editLyrics()], ["favorite", "Toggle favorite", () => { if (this.data.currentTrack) this.toggleFavorite(this.data.currentTrack); }],
+      ["atmosphere", "Choose a playlist for this note or folder", () => this.aura.atmosphere()], ["diagnostics", "Diagnostics", () => this.aura.diagnostics()],
+      ["clear-queue", "Clear queue", () => this.clearQueue()], ["cancel-scan", "Cancel library scan", () => { this.cancelScan = true; }],
+      ["seek-forward", "Seek forward 10 seconds", () => { this.seekBy(10); }], ["seek-back", "Seek back 10 seconds", () => { this.seekBy(-10); }]
+    ];
+    more.forEach(([id, name, callback]) => this.addCommand({ id, name, callback }));
     this.addCommand({ id: "open-player", name: "Open Aura player", callback: () => this.activateView() });
     this.addCommand({ id: "play-pause", name: "Play / pause", callback: () => this.togglePlayback() });
     this.addCommand({ id: "stop", name: "Stop playback", callback: () => this.stop() });
@@ -300,9 +340,9 @@ export default class AuraPlugin extends Plugin {
     this.addCommand({ id: "export-m3u", name: "Export current list as M3U", callback: () => void this.exportM3U() });
     this.addCommand({ id: "volume-up", name: "Volume up", callback: () => { this.setVolume(this.audio.volume + 0.1); this.refreshViews(); } });
     this.addCommand({ id: "volume-down", name: "Volume down", callback: () => { this.setVolume(this.audio.volume - 0.1); this.refreshViews(); } });
-    this.addCommand({ id: "mute", name: "Mute / unmute", callback: () => { this.audio.muted = !this.audio.muted; } });
+    this.addCommand({ id: "mute", name: "Mute / unmute", callback: () => this.toggleMute() });
     this.addCommand({ id: "timestamp", name: "Copy timestamp link", callback: () => this.timestampLink() });
-    this.addCommand({ id: "focus", name: "Start focus session", callback: () => this.focusSession() });
+    this.addCommand({ id: "focus", name: "Start focus session", callback: () => this.aura.focusSession() });
     this.addCommand({ id: "play-note", name: "Play this note's audio links", callback: () => { const f = this.app.workspace.getActiveFile(); if (f) void this.playPlaylist(`${G}note:${f.path}`); } });
     this.registerObsidianProtocolHandler("aura", params => {
       const at = Number(params.t) || 0;
@@ -310,32 +350,33 @@ export default class AuraPlugin extends Plugin {
     });
     this.registerEvent(this.app.workspace.on("file-open", file => {
       const front = file && this.app.metadataCache.getFileCache(file)?.frontmatter;
-      const name: unknown = front?.["aura-playlist"];
-      if (typeof name !== "string" || !this.data.playlists.some(p => p.name === name)) return;
-      if (front?.["aura-autoplay"] === true) { if (this.data.context !== name || !this.started) void this.playPlaylist(name); return; }
+      const name = file ? this.aura.playlistFor(file) : undefined;
+      if (!name || (!this.data.playlists.some(p => p.name === name) && !this.aura.smart(name))) return;
+      if (front?.["aura-autoplay"] === true) { if (this.data.context !== this.listKey(name) || !this.started) void this.playPlaylist(name); return; }
       const message = createFragment();
       message.createSpan({ text: `Aura: tap to play “${name}” for this note.` }).addEventListener("click", () => void this.playPlaylist(name));
       new Notice(message, 8000);
     }));
     this.app.workspace.onLayoutReady(() => this.registerEvent(this.app.vault.on("create", file => {
-      const folder = this.data.settings.audioFolder.replace(/^\/+|\/+$/g, "");
-      if (file instanceof TFile && AUDIO_EXTENSIONS.has(file.extension.toLowerCase()) && (!folder || file.path.startsWith(folder + "/"))) { this.ensureTrack(file); this.refreshViews(); }
+      if (file instanceof TFile && AUDIO_EXTENSIONS.has(file.extension.toLowerCase()) && this.inSources(file.path)) { this.ensureTrack(file); this.refreshViews(); }
     })));
     if ("mediaSession" in navigator) {
-      const keys: [MediaSessionAction, () => void][] = [["play", () => { if (this.audio.paused) void this.togglePlayback(); }], ["pause", () => this.audio.pause()], ["nexttrack", () => void this.next()], ["previoustrack", () => void this.previous()]];
+      const keys: [MediaSessionAction, () => void][] = [["play", () => { if (!this.playing) void this.togglePlayback(); }], ["pause", () => this.pause()], ["nexttrack", () => void this.next()], ["previoustrack", () => void this.previous()]];
       keys.forEach(([key, run]) => navigator.mediaSession.setActionHandler(key, run));
-      navigator.mediaSession.setActionHandler("seekto", d => { if (d.seekTime !== undefined) this.audio.currentTime = d.seekTime; });
+      navigator.mediaSession.setActionHandler("seekto", d => { if (d.seekTime !== undefined) this.seekTo(d.seekTime); });
       this.register(() => navigator.mediaSession.setActionHandler("seekto", null));
+      const skips: [MediaSessionAction, () => void][] = [["seekforward", () => this.seekBy(10)], ["seekbackward", () => this.seekBy(-10)], ["stop", () => this.stop()]];
+      skips.forEach(([key, run]) => { try { navigator.mediaSession.setActionHandler(key, run); this.register(() => navigator.mediaSession.setActionHandler(key, null)); } catch { /* not supported here */ } });
       this.register(() => keys.forEach(([key]) => navigator.mediaSession.setActionHandler(key, null)));
     }
-    this.register(() => { this.endFade(); this.art.forEach(u => u && URL.revokeObjectURL(u)); });
+    this.register(() => { this.endFade(); this.aura.dispose(); this.clearArt(); });
     this.addSettingTab(new AuraSettingTab(this.app, this));
     if (this.data.settings.showStatusBar) this.createStatusBar();
     if (this.data.currentTrack) {
       const track = this.findTrack(this.data.currentTrack);
       if (track) {
-        if (!track.path.startsWith(EXT)) this.audio.src = this.app.vault.adapter.getResourcePath(track.path);
-      else await this.setSource(track.path);
+        if (this.direct(track.path)) this.audio.src = this.app.vault.adapter.getResourcePath(track.path);
+        else await this.setSource(track.path);
         this.audio.currentTime = this.data.settings.rememberPosition ? Math.max(0, this.data.position || 0) : 0;
         if (this.data.settings.autoplay) void this.audio.play().catch(() => new Notice("Aura: press Play to start audio (autoplay may be blocked)."));
       }
@@ -365,12 +406,26 @@ export default class AuraPlugin extends Plugin {
       playlists: Array.isArray(saved?.playlists) ? saved.playlists : cloneData(DEFAULT_DATA.playlists),
       favorites: Array.isArray(saved?.favorites) ? saved.favorites : [],
       history: Array.isArray(saved?.history) ? saved.history : [],
-      queue: Array.isArray(saved?.queue) ? saved.queue : []
+      queue: Array.isArray(saved?.queue) ? saved.queue : [],
+      x: cleanExtra(saved?.x)
     };
+    const d = this.data, s = d.settings;
+    const strings = (v: unknown[]) => v.filter((x): x is string => typeof x === "string");
+    const within = (v: unknown, def: number, min: number, max: number) => typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : def;
+    s.volume = within(s.volume, DEFAULT_SETTINGS.volume, 0, 1);
+    s.speed = within(s.speed, DEFAULT_SETTINGS.speed, 0.5, 2);
+    d.position = within(d.position, 0, 0, 1e7);
+    d.tracks = d.tracks.filter(t => t && typeof t.path === "string");
+    d.tracks.forEach(t => { if (typeof t.title !== "string") t.title = titleFromPath(t.path); });
+    d.playlists = d.playlists.filter(p => p && typeof p.name === "string").map(p => ({ ...p, tracks: Array.isArray(p.tracks) ? strings(p.tracks) : [] }));
+    d.favorites = strings(d.favorites); d.history = strings(d.history); d.queue = strings(d.queue);
+    if (typeof d.context !== "string") d.context = "";
+    if (typeof d.currentTrack !== "string") d.currentTrack = "";
+    if (saved && !saved.x) this.backup = cloneData(saved);
     const old = this.data.context;
     if (old && !this.data.playlists.some(x => x.name === old)) {
       if (old === "\u2605 Favorites") this.data.context = FAVORITES;
-      else if (/^(artist|album|folder|note):/.test(old)) this.data.context = G + old;
+      else if (/^(artist|album|genre|folder|note):/.test(old)) this.data.context = G + old;
     }
     if (this.data.schema !== 2) { // 1.6.0 saved 0 as its default
       if (!this.data.settings.resumeMinutes) this.data.settings.resumeMinutes = 10;
@@ -389,7 +444,7 @@ export default class AuraPlugin extends Plugin {
       settings: { volume: num(s.volume, d.volume, 0, 1), speed: num(s.speed, d.speed, 0.5, 2), autoplay: flag(s.autoplay, d.autoplay), rememberPosition: flag(s.rememberPosition, d.rememberPosition), repeat: s.repeat === "off" || s.repeat === "one" ? s.repeat : "all", audioFolder: typeof s.audioFolder === "string" ? s.audioFolder : "", showStatusBar: flag(s.showStatusBar, d.showStatusBar), sleepMinutes: 0, log: flag(s.log, false), logFolder: typeof s.logFolder === "string" ? s.logFolder : "", resumeMinutes: num(s.resumeMinutes, 10, 0, 600) },
       tracks, playlists: raw.playlists.filter(p => p && typeof p.name === "string").map(p => ({ name: p.name, tracks: strings(p.tracks) })),
       currentTrack: typeof raw.currentTrack === "string" ? raw.currentTrack : "", position: num(raw.position, 0, 0, 1e7),
-      favorites: strings(raw.favorites), history: strings(raw.history), queue: strings(raw.queue), shuffle: raw.shuffle === true, schema: 2, context: typeof raw.context === "string" ? raw.context : ""
+      favorites: strings(raw.favorites), history: strings(raw.history), queue: strings(raw.queue), shuffle: raw.shuffle === true, schema: 2, x: cleanExtra(raw.x), context: typeof raw.context === "string" ? raw.context : ""
     };
     this.wanted = false; this.back = []; this.forward = []; this.seen.clear(); this.openList = ""; this.setSleep(0);
     this.audio.pause(); this.audio.removeAttribute("src"); this.audio.load();
@@ -408,15 +463,31 @@ export default class AuraPlugin extends Plugin {
       void this.saveData(this.data);
     }
   }
+  private wake: { release(): Promise<void> } | null = null;
+  async stayAwake(on: boolean) {
+    const api = (navigator as unknown as { wakeLock?: { request(type: string): Promise<{ release(): Promise<void> }> } }).wakeLock;
+    const held = this.wake; this.wake = null;
+    await held?.release().catch(() => undefined);
+    if (!on || !api || !this.data.x.options.keepAwake) return;
+    try { const lock = await api.request("screen"); if (this.audio.paused) await lock.release(); else this.wake = lock; } catch { /* not allowed right now */ }
+  }
   private registerAudioEvents() {
-    this.audio.addEventListener("timeupdate", () => { this.countListening(); if ("mediaSession" in navigator && Number.isFinite(this.audio.duration)) navigator.mediaSession.setPositionState?.({ duration: this.audio.duration, position: Math.min(this.audio.currentTime, this.audio.duration), playbackRate: this.audio.playbackRate }); this.persistPositionThrottled(); this.refreshProgressDisplays(); });
-    this.audio.addEventListener("play", () => { this.started = true; this.refreshStatus(); });
-    this.audio.addEventListener("pause", () => { this.persistPosition(); this.refreshStatus(); });
-    this.audio.addEventListener("ended", () => { const done = this.currentTrack; if (done) delete done.at; if (this.data.settings.repeat === "one") { this.heard = 0; this.logged = false; } if (this.data.settings.repeat === "one" && !this.data.queue.length) { this.audio.currentTime = 0; void this.audio.play(); return; } void this.next(true); });
+    this.audio.addEventListener("play", () => void this.stayAwake(true));
+    this.audio.addEventListener("pause", () => void this.stayAwake(false));
+    this.registerDomEvent(document, "visibilitychange", () => { if (!document.hidden && !this.audio.paused) void this.stayAwake(true); });
+    this.registerDomEvent(window, "message", (e: MessageEvent) => this.openLinks.forEach(hear => hear(e)));
+    this.audio.addEventListener("play", () => [...this.openLinks.keys()].forEach(close => close()));
+    this.audio.addEventListener("timeupdate", () => { this.countListening(); this.aura.engine.tick(); if ("mediaSession" in navigator && Number.isFinite(this.audio.duration)) navigator.mediaSession.setPositionState?.({ duration: this.audio.duration, position: Math.min(this.audio.currentTime, this.audio.duration), playbackRate: this.audio.playbackRate }); this.persistPositionThrottled(); this.refreshProgressDisplays(); });
+    this.audio.addEventListener("play", () => { this.started = true; this.aura.engine.apply(); this.refreshStatus(); });
+    this.audio.addEventListener("seeking", () => this.aura.engine.cut());
+    this.audio.addEventListener("waiting", () => this.refreshStatus());
+    this.audio.addEventListener("pause", () => { this.aura.engine.cut(); this.persistPosition(); this.refreshStatus(); });
+    this.audio.addEventListener("ended", () => { const done = this.currentTrack; if (done) delete done.at; this.heard = 0; this.logged = false; if (this.data.settings.repeat === "one" && !this.data.queue.length) { this.audio.currentTime = 0; void this.audio.play(); return; } void this.next(true); });
     this.audio.addEventListener("loadedmetadata", () => { const t = this.currentTrack; if (t) t.duration = this.audio.duration; this.refreshStatus(); });
-    this.audio.addEventListener("playing", () => { this.errors = 0; });
+    this.audio.addEventListener("playing", () => { this.errors = 0; this.refreshStatus(); });
     this.audio.addEventListener("error", () => {
       if (!this.audio.src) return;
+      if (/\.(ogg|opus)$/i.test(this.data.currentTrack) && !this.audio.canPlayType("audio/ogg")) new Notice("Aura: this device cannot play Ogg or Opus. On iPhone and iPad, update to 18.4 or later. iOS versions older than 18.7 may not play some Ogg or Opus files.");
       if (!this.wanted) { new Notice("Aura: the last song could not be loaded."); this.refreshStatus(); return; }
       const others = this.activeList().filter(x => x !== this.data.currentTrack).length + this.data.queue.length;
       if (others && !this.errors) new Notice("Aura: a file could not be played. Trying the next one.");
@@ -438,32 +509,44 @@ export default class AuraPlugin extends Plugin {
   private countListening() {
     const now = this.audio.currentTime, step = now - this.lastTime, track = this.currentTrack;
     this.lastTime = now;
-    if (!track || this.logged || this.audio.paused || step <= 0 || step > 2) return;
+    if (!track || this.audio.paused || step <= 0 || step > 2) return;
+    this.aura.heard(track.path, step);
+    if (this.logged) return;
     this.heard += step;
-    if (this.heard >= Math.min(30, (this.audio.duration || 60) / 2)) { this.logged = true; track.plays = (track.plays || 0) + 1; this.saveSoon(); this.refreshViews(); void this.logListen(track); }
+    if (this.heard >= Math.min(30, (this.audio.duration || 60) / 2)) { this.logged = true; if (this.data.x.excluded.includes(track.path) || this.data.x.options.privateSession) return; track.plays = (track.plays || 0) + 1; this.aura.played(track.path); this.saveSoon(); this.refreshViews(); void this.logListen(track); }
   }
   private async logListen(track: Track) {
     if (!this.data.settings.log) return;
     const d = new Date(), two = (n: number) => String(n).padStart(2, "0");
-    const folder = this.data.settings.logFolder.replace(/^\/+|\/+$/g, "");
-    const path = `${folder ? folder + "/" : ""}${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}.md`;
     const title = track.title.replace(/[[\]|]/g, "");
     const link = track.path.startsWith(EXT) ? title : /[#[\]|^]/.test(track.path) ? `[${title}](${encodeURI(track.path).replace(/[#()]/g, c => "%" + c.charCodeAt(0).toString(16))})` : `[[${track.path}|${title}]]`;
-    const line = `\n- ${two(d.getHours())}:${two(d.getMinutes())} Listened to ${link}`;
+    const note = (v = "") => { const clean = v.replace(/[[\]|#^\\/:]/g, " ").trim(); return clean ? `[[${clean}]]` : ""; };
+    const line = fill(this.data.x.options.logTemplate, { time: `${two(d.getHours())}:${two(d.getMinutes())}`, link, title, artist: track.artist || "", album: track.album || "", artistLink: note(track.artist), albumLink: note(track.album) });
+    await this.appendDaily(line);
+  }
+  async appendDaily(line: string) {
+    const folder = this.data.settings.logFolder.replace(/^\/+|\/+$/g, "");
+    const path = `${folder ? folder + "/" : ""}${dayName()}.md`, heading = this.data.x.options.logHeading.trim();
     try {
       const note = this.app.vault.getAbstractFileByPath(path);
-      if (note instanceof TFile) await this.app.vault.append(note, line);
-      else await this.app.vault.create(path, line.trim());
-    } catch { new Notice("Aura: could not write the listening log. Check the log folder."); }
+      if (!(note instanceof TFile)) await this.app.vault.create(path, appendUnder("", heading, line).replace(/^\n+/, ""));
+      else if (heading) await this.app.vault.process(note, text => appendUnder(text, heading, line));
+      else await this.app.vault.append(note, `\n${line}`);
+    } catch { new Notice("Aura: could not write to the daily note. Check the log folder."); }
   }
   private setMedia(track: Track) {
     if (!("mediaSession" in navigator)) return;
-    navigator.mediaSession.metadata = new MediaMetadata({ title: track.title, artist: track.artist || "", album: track.album || "" });
+    const info = { title: track.title, artist: track.artist || "", album: track.album || "" };
+    navigator.mediaSession.metadata = new MediaMetadata(info);
+    void this.artFor(track).then(src => { if (src && this.data.currentTrack === track.path) navigator.mediaSession.metadata = new MediaMetadata({ ...info, artwork: [{ src }] }); }).catch(() => undefined);
   }
   async artFor(track: Track): Promise<string> {
     const folder = track.path.split("/").slice(0, -1).join("/");
     const parent = folder ? this.app.vault.getAbstractFileByPath(folder) : this.app.vault.getRoot();
-    const image = (parent instanceof TFolder ? parent.children : []).find((f): f is TFile => f instanceof TFile && /^(cover|folder|front)\.(jpe?g|png|webp|gif)$/i.test(f.name));
+    const pictures = (parent instanceof TFolder ? parent.children : []).filter((f): f is TFile => f instanceof TFile && /\.(jpe?g|png|webp|gif)$/i.test(f.name));
+    const stem = (name: string) => name.slice(0, name.lastIndexOf(".")).toLowerCase();
+    const own = stem(track.path.split("/").pop() || "");
+    const image = pictures.find(f => stem(f.name) === own) || pictures.find(f => /^(cover|folder|front)$/.test(stem(f.name)));
     if (image) return this.app.vault.adapter.getResourcePath(image.path);
     let url = this.art.get(track.path);
     if (url !== undefined) { this.art.delete(track.path); this.art.set(track.path, url); return url; }
@@ -477,40 +560,64 @@ export default class AuraPlugin extends Plugin {
     if (this.art.size > 20) this.dropArt(this.art.keys().next().value as string);
     return url;
   }
+  clearArt() { this.art.forEach(u => u && URL.revokeObjectURL(u)); this.art.clear(); }
   private dropArt(path: string) { const url = this.art.get(path); if (url) URL.revokeObjectURL(url); this.art.delete(path); }
-  private timestampLink() {
+  timestampLink(line = "") {
     const t = this.currentTrack;
     if (!t) { new Notice("Aura: play a track first."); return; }
     const enc = (v: string) => encodeURIComponent(v).replace(/\(/g, "%28").replace(/\)/g, "%29");
     const at = Math.floor(this.audio.currentTime);
-    void navigator.clipboard.writeText(`[${formatTime(at)} ${t.title.replace(/[[\]]/g, "")}](obsidian://aura?vault=${enc(this.app.vault.getName())}&file=${enc(t.path)}&t=${at})`);
+    void navigator.clipboard.writeText(`[${formatTime(at)} ${(line || t.title).replace(/[[\]]/g, "")}](obsidian://aura?vault=${enc(this.app.vault.getName())}&file=${enc(t.path)}&t=${at})`);
     new Notice("Aura: timestamp link copied.");
   }
-  private focusSession() {
-    new AuraModal(this.app, "Focus session", (el, close) => {
-      const list = el.createEl("select", { cls: "aura-select" });
-      this.data.playlists.forEach(p => list.createEl("option", { value: p.name, text: p.name }));
-      for (const min of [25, 50, 90]) el.createEl("button", { cls: "aura-action", text: `${min} min` }).addEventListener("click", () => {
-        close(); void this.playPlaylist(list.value).then(ok => { if (ok) this.setSleep(min); });
-      });
-    }).open();
-  }
+  private direct(path: string) { return !path.startsWith(EXT) && !this.aura.engine.needsBlob; }
+  private release(url: string | undefined) { if (url?.startsWith("blob:") && url !== this.aura.engine.held) URL.revokeObjectURL(url); }
   private async sourceFor(path: string): Promise<string> {
-    if (!path.startsWith(EXT)) return this.app.vault.adapter.getResourcePath(path);
+    const type = MIME[path.split(".").pop()?.toLowerCase() || ""] || "";
+    if (!path.startsWith(EXT)) {
+      if (!this.aura.engine.needsBlob) return this.app.vault.adapter.getResourcePath(path);
+      const file = this.app.vault.getAbstractFileByPath(path);
+      try { if (file instanceof TFile) return URL.createObjectURL(new Blob([await this.app.vault.readBinary(file)], { type })); }
+      catch { /* reported below */ }
+      new Notice("Aura: that file could not be read."); return "";
+    }
     try {
       const data = await nodeRequire<NodeFs>("fs").promises.readFile(path.slice(EXT.length));
-      return URL.createObjectURL(new Blob([data]));
+      return URL.createObjectURL(new Blob([data], { type }));
     } catch { new Notice(`Aura: ${path.slice(EXT.length)} is not accessible to the plugin.`); return ""; }
   }
   private async setSource(path: string) {
     const url = await this.sourceFor(path);
-    if (this.data.currentTrack !== path) { if (url.startsWith("blob:")) URL.revokeObjectURL(url); return false; }
+    if (this.data.currentTrack !== path) { this.release(url); return false; }
     const old = this.audio.src;
     if (url) this.audio.src = url; else this.audio.removeAttribute("src");
-    if (old?.startsWith("blob:")) URL.revokeObjectURL(old);
+    this.release(old);
     return !!url;
   }
+  /** Reloads the current song when turning effects or the visualizer on needs it. */
+  async applyAudio() {
+    const path = this.data.currentTrack;
+    if (path && this.aura.engine.needsBlob && this.audio.src && !this.audio.src.startsWith("blob:")) {
+      const at = this.audio.currentTime, playing = !this.audio.paused;
+      if (!await this.setSource(path)) return;
+      this.audio.currentTime = at;
+      if (playing) await this.audio.play().catch(() => undefined);
+    }
+    this.aura.engine.apply();
+  }
+  toggleMute() {
+    const link = this.activeLink, muted = !this.muted;
+    this.audio.muted = muted;
+    if (link) { link.send(muted ? "mute" : "unMute"); if (link.info) link.info.muted = muted; }
+    this.refreshStatus();
+  }
+  private storageScanning = false;
   async scanStorage() {
+    if (this.storageScanning) { new Notice("Aura: a storage scan is already running."); return; }
+    this.storageScanning = true;
+    try { await this.runStorageScan(); } finally { this.storageScanning = false; }
+  }
+  private async runStorageScan() {
     if (!Platform.isDesktopApp) { new Notice("Aura: internal storage and other drives outside your vault are not accessible to the plugin on this device.", 10000); return; }
     const fs = nodeRequire<NodeFs>("fs"), path_ = nodeRequire<NodePath>("path"), os = nodeRequire<NodeOs>("os"), home = os.homedir();
     const join = (a: string, b: string) => path_.join(a, b);
@@ -547,6 +654,7 @@ export default class AuraPlugin extends Plugin {
           if (e.isDirectory()) { if (!skip.test(e.name) && file !== vault) stack.push(file); }
           else if (e.isFile() && AUDIO_EXTENSIONS.has((e.name.split(".").pop() || "").toLowerCase())) found.add(EXT + file);
           full = found.size >= 20000;
+          if (full) break;
         }
       }
     }
@@ -554,14 +662,17 @@ export default class AuraPlugin extends Plugin {
     if (!full) this.data.tracks = this.data.tracks.filter(t => !t.path.startsWith(EXT) || found.has(t.path) || fs.existsSync(t.path.slice(EXT.length)) || !scanned.some(x => t.path.startsWith(EXT + x)));
     for (const path of found) {
       if (this.findTrack(path)) continue;
-      const track: Track = { path, title: titleFromPath(path), plays: 0 };
+      const track: Track = { path, title: titleFromPath(path), plays: 0, added: Date.now() };
       try {
         const handle = await fs.promises.open(path.slice(EXT.length), "r");
         const head = new Uint8Array(524288);
         const { bytesRead } = await handle.read(head, 0, head.length, 0);
         await handle.close();
         const tags = readTags(head.subarray(0, bytesRead));
+        const bytes = head.subarray(0, bytesRead);
+        Object.assign(track, readMore(bytes), { gain: readGain(bytes), albumGain: readGain(bytes, "album") });
         track.title = tags.title || track.title; track.artist = tags.artist || ""; track.album = tags.album || "";
+        Object.assign(track, this.data.x.overrides[path]);
       } catch { /* keep the file name */ }
       this.data.tracks.push(track);
       this.indexed = null;
@@ -570,11 +681,8 @@ export default class AuraPlugin extends Plugin {
     new Notice(`Aura: found ${found.size} songs outside the vault${full ? " (limit reached)" : ""}.`);
   }
   addFromDevice() {
-    const input = createEl("input");
-    input.type = "file"; input.multiple = true;
-    input.accept = ["audio/*", ...Array.from(AUDIO_EXTENSIONS, x => `.${x}`)].join(",");
-    input.addEventListener("change", () => void this.copyIntoVault(Array.from(input.files || [])));
-    input.click();
+    const accept = ["audio/*", ...Array.from(AUDIO_EXTENSIONS, x => `.${x}`)].join(",");
+    pickFiles(accept, true, files => void this.copyIntoVault(files));
   }
   async copyIntoVault(files: { name: string; arrayBuffer(): Promise<ArrayBuffer> }[]) {
     const folder = this.data.settings.audioFolder.trim().replace(/^\/+|\/+$/g, "") || "Aura Music";
@@ -597,20 +705,38 @@ export default class AuraPlugin extends Plugin {
       el.createEl("button", { cls: "mod-cta", text: "Scan" }).addEventListener("click", () => { close(); void this.scanStorage(); });
     }).open();
   }
-  async exportM3U() {
-    const lines = this.activeList().map(x => { const t = this.findTrack(x); return `#EXTINF:${Math.round(t?.duration || -1)},${t?.title || titleFromPath(x)}\n${x.startsWith(EXT) ? x.slice(EXT.length) : x}`; });
+  async exportM3U(outside?: boolean) {
+    const all = this.activeList();
+    if (outside === undefined && all.some(x => x.startsWith(EXT))) {
+      new AuraModal(this.app, "Include files outside the vault?", (el, close) => {
+        el.createEl("p", { text: "Their full folder paths would be written into the playlist file." });
+        el.createEl("button", { cls: "aura-action", text: "Leave them out" }).addEventListener("click", () => { close(); void this.exportM3U(false); });
+        el.createEl("button", { cls: "aura-action mod-warning", text: "Include full paths" }).addEventListener("click", () => { close(); void this.exportM3U(true); });
+      }).open();
+      return;
+    }
+    const lines = all.filter(x => outside || !x.startsWith(EXT)).map(x => { const t = this.findTrack(x); return `#EXTINF:${Math.round(t?.duration || -1)},${t?.title || titleFromPath(x)}\n${x.startsWith(EXT) ? x.slice(EXT.length) : x}`; });
     const path = `aura-playlist-${Date.now()}.m3u8`;
     try { await this.app.vault.adapter.write(path, ["#EXTM3U", ...lines].join("\n")); new Notice(`Aura: saved ${path}.`); }
     catch { new Notice("Aura: export failed."); }
   }
   importM3U(name: string, text: string) {
     const rows = text.split(/\r?\n/).map(x => x.trim().replace(/\\/g, "/")).filter(x => x && !x.startsWith("#"));
-    const tracks = rows.map(row => this.data.tracks.find(t => { const own = t.path.replace(/^ext:/, "").replace(/\\/g, "/"); return own === row || own.endsWith("/" + row.replace(/^(\.\.?\/)+/, "")); })?.path).filter((x): x is string => !!x);
+    let unclear = 0;
+    const tracks = rows.map(row => {
+      const bare = row.replace(/^(\.\.?\/)+/, "");
+      const own = (t: Track) => t.path.replace(/^ext:/, "").replace(/\\/g, "/");
+      const exact = this.data.tracks.find(t => own(t) === row);
+      if (exact) return exact.path;
+      const found = this.data.tracks.filter(t => own(t) === bare || own(t).endsWith("/" + bare));
+      if (found.length > 1) unclear++;
+      return found[0]?.path;
+    }).filter((x): x is string => !!x);
     let title = name, n = 2;
-    while (this.data.playlists.some(x => x.name === title)) title = `${name} ${n++}`;
+    while (this.nameTaken(title)) title = `${name} ${n++}`;
     this.data.playlists.push({ name: title, tracks: [...new Set(tracks)] });
     this.saveSoon(); this.refreshViews();
-    new Notice(`Aura: imported ${tracks.length} of ${rows.length} songs into ${title}.`);
+    new Notice(`Aura: imported ${tracks.length} of ${rows.length} songs into ${title}.${unclear ? ` ${unclear} matched several files; check them.` : ""}`);
   }
   findTrack(path: string): Track | undefined {
     if (this.indexed !== this.data.tracks || this.indexSize !== this.data.tracks.length) {
@@ -622,23 +748,55 @@ export default class AuraPlugin extends Plugin {
   get currentTrack() { return this.findTrack(this.data.currentTrack); }
   get currentIndex() { return this.data.tracks.findIndex(t => t.path === this.data.currentTrack); }
 
+  private folders(): string[] {
+    const main = this.data.settings.audioFolder, extra = this.data.x.options.extraFolders.split(/\r?\n/);
+    return [main, ...extra].map(f => f.trim().replace(/^\/+|\/+$/g, "")).filter(Boolean);
+  }
+  private inSources(path: string) {
+    // a blank audio folder means the whole vault
+    return !this.data.settings.audioFolder.trim() || this.folders().some(f => path.startsWith(f + "/"));
+  }
   private audioFiles(): TFile[] {
-    const folder = this.data.settings.audioFolder.trim().replace(/^\/+|\/+$/g, "");
     let files: TFile[] = [];
-    if (!folder) files = this.app.vault.getFiles();
-    else {
+    if (!this.data.settings.audioFolder.trim()) files = this.app.vault.getFiles();
+    else for (const folder of this.folders()) {
       const root = this.app.vault.getAbstractFileByPath(folder);
       if (root instanceof TFolder) Vault.recurseChildren(root, f => { if (f instanceof TFile) files.push(f); });
     }
-    return files.filter(f => AUDIO_EXTENSIONS.has(f.extension.toLowerCase()));
+    return [...new Set(files)].filter(f => AUDIO_EXTENSIONS.has(f.extension.toLowerCase()));
   }
 
   async scanVault() {
+    if (this.scanning) { new Notice("Aura: a scan is already running."); return; }
+    this.scanning = true; this.cancelScan = false;
+    try { await this.scan(); } finally { this.scanning = false; }
+  }
+  /** One playlist per folder, down to the chosen depth. Playlists you made yourself are left alone. */
+  syncFolders() {
+    const { folderSync, folderDepth } = this.data.x.options;
+    if (!folderSync) return;
+    const found = new Map<string, string[]>();
+    for (const t of this.data.tracks) {
+      if (t.path.startsWith(EXT)) continue;
+      const parts = t.path.split("/").slice(0, -1);
+      for (let d = 1; d <= Math.min(folderDepth, parts.length); d++) {
+        const key = parts.slice(0, d).join("/"), list = found.get(key);
+        if (list) list.push(t.path); else found.set(key, [t.path]);
+      }
+    }
+    this.data.playlists = this.data.playlists.filter(p => !p.folder || found.has(p.folder));
+    for (const [folder, tracks] of found) {
+      const mine = this.data.playlists.find(p => p.folder === folder);
+      if (mine) mine.tracks = tracks;
+      else if (!this.nameTaken(`📁 ${folder}`)) this.data.playlists.push({ name: `📁 ${folder}`, tracks, folder });
+    }
+  }
+  private async scan() {
     const files = this.audioFiles();
     const existing = new Set(this.data.tracks.map(t => t.path));
     let added = 0;
     for (const file of files) {
-      if (!existing.has(file.path)) { this.data.tracks.push({ path: file.path, title: titleFromPath(file.path), plays: 0 }); added++; }
+      if (!existing.has(file.path)) { this.data.tracks.push({ path: file.path, title: titleFromPath(file.path), plays: 0, added: Date.now() }); added++; }
     }
     // only forget files that no longer exist, even if they are outside the scan folder
     const known = [...this.data.tracks.map(t => t.path), ...this.data.favorites, ...([] as string[]).concat(...this.data.playlists.map(p => p.tracks))];
@@ -648,12 +806,18 @@ export default class AuraPlugin extends Plugin {
     if (all) all.tracks = this.data.tracks.map(t => t.path);
     this.data.playlists.forEach(p => { p.tracks = p.tracks.filter(path => valid.has(path)); });
     this.data.favorites = this.data.favorites.filter(p => valid.has(p));
-    for (const t of this.data.tracks) {
-      const file = this.app.vault.getAbstractFileByPath(t.path);
-      if (file instanceof TFile && (t.tagged !== 3 || !t.duration || t.mtime !== file.stat.mtime)) await this.loadTags(t);
+    const stale = this.data.tracks.filter(t => { const f = this.app.vault.getAbstractFileByPath(t.path); return f instanceof TFile && (t.tagged !== 5 || !t.duration || t.mtime !== f.stat.mtime); });
+    const progress = stale.length > 50 ? new Notice("Aura: reading tags…", 0) : null;
+    let done = 0;
+    for (const t of stale) {
+      if (this.cancelScan || this.isUnloading) break;
+      await this.loadTags(t);
+      if (++done % 25 === 0) { progress?.setMessage(`Aura: reading tags ${done} of ${stale.length}. “Cancel library scan” stops this.`); this.saveSoon(); }
     }
+    progress?.hide();
+    this.syncFolders();
     this.saveSoon(); this.refreshViews();
-    new Notice(`Aura: scanned ${files.length} audio files; added ${added}.`);
+    new Notice(this.cancelScan ? `Aura: scan stopped after ${done} songs. Scan again to continue.` : `Aura: scanned ${files.length} audio files; added ${added}.`);
   }
 
   private async loadTags(track: Track) {
@@ -665,12 +829,19 @@ export default class AuraPlugin extends Plugin {
       track.title = tags.title || titleFromPath(track.path);
       track.mtime = file.stat.mtime;
       this.dropArt(track.path);
-      track.artist = tags.artist || ""; track.album = tags.album || ""; track.tagged = 3;
+      track.artist = tags.artist || ""; track.album = tags.album || ""; track.tagged = 5;
+      Object.assign(track, { albumArtist: undefined, genre: undefined, year: undefined, trackNo: undefined, discNo: undefined }, readMore(all), { gain: readGain(all), albumGain: readGain(all, "album"), size: all.length }, this.data.x.overrides[track.path]);
+      this.aura.failed.delete(track.path);
       const length = await this.readDuration(track.path);
       if (length) track.duration = length;
-    } catch { /* unreadable file: try again on the next scan */ }
+    } catch { this.aura.failed.add(track.path); /* try again on the next scan */ }
   }
 
+  /** Reads a track's own tags again, dropping anything edited in Aura. */
+  async reread(track: Track) {
+    if (track.path.startsWith(EXT)) { track.title = titleFromPath(track.path); new Notice("Aura: scan storage again to reread this file."); return; }
+    track.tagged = 0; await this.loadTags(track);
+  }
   private readDuration(path: string): Promise<number> {
     return new Promise(resolve => {
       const probe = new Audio();
@@ -688,21 +859,19 @@ export default class AuraPlugin extends Plugin {
     const q = query.trim().toLocaleLowerCase();
     if (!q) return [];
     return [...this.audioFiles(), ...this.data.tracks.filter(t => t.path.startsWith(EXT))]
-      .map(file => { const t = this.findTrack(file.path); return { file, title: (t?.title || titleFromPath(file.path)).toLocaleLowerCase(), path: `${file.path} ${t?.artist || ""}`.toLocaleLowerCase() }; })
-      .filter(item => item.title.includes(q) || item.path.includes(q))
+      .map(file => ({ file, title: (this.findTrack(file.path)?.title || titleFromPath(file.path)) }))
+      .filter(item => this.aura.matches(item.file.path, item.title, q))
       .sort((a, b) => {
-        const aExact = a.title === q ? 0 : a.title.startsWith(q) ? 1 : 2;
-        const bExact = b.title === q ? 0 : b.title.startsWith(q) ? 1 : 2;
-        return aExact - bExact || a.title.localeCompare(b.title);
+        const rank = (t: string) => t.toLocaleLowerCase() === q ? 0 : t.toLocaleLowerCase().startsWith(q) ? 1 : 2;
+        return rank(a.title) - rank(b.title) || a.title.localeCompare(b.title);
       })
-      .slice(0, 50)
       .map(item => item.file);
   }
 
   private ensureTrack(file: { path: string }): Track {
     let track = this.findTrack(file.path);
     if (!track) {
-      track = { path: file.path, title: titleFromPath(file.path), plays: 0 };
+      track = { path: file.path, title: titleFromPath(file.path), plays: 0, added: Date.now() };
       this.data.tracks.push(track);
       const all = this.data.playlists.find(p => p.name === "All Music");
       if (all && !all.tracks.includes(file.path)) all.tracks.push(file.path);
@@ -720,6 +889,7 @@ export default class AuraPlugin extends Plugin {
       attr: { type: "search", placeholder: "Search music anywhere in this vault…", "aria-label": "Search music in vault" }
     });
     const results = searchWrap.createDiv({ cls: "aura-search-results" });
+    let limit = 50;
     const render = () => {
       results.empty();
       const query = input.value.trim();
@@ -732,7 +902,7 @@ export default class AuraPlugin extends Plugin {
         results.createDiv({ cls: "aura-empty", text: "No matching audio found. Check the name or add an audio file to your vault." });
         return;
       }
-      matches.forEach(file => {
+      matches.slice(0, limit).forEach(file => {
         const row = results.createDiv({ cls: "aura-track-row" });
         const info = row.createDiv({ cls: "aura-track-info" });
         info.createDiv({ cls: "aura-track-name", text: this.findTrack(file.path)?.title || titleFromPath(file.path) });
@@ -742,12 +912,14 @@ export default class AuraPlugin extends Plugin {
           void this.playTrack(file.path, "");
         });
       });
+      if (matches.length > limit) results.createEl("button", { cls: "aura-action", text: "Show more" }).addEventListener("click", () => { limit += 50; render(); });
     };
-    input.addEventListener("input", render);
+    input.addEventListener("input", () => { limit = 50; render(); });
     render();
   }
 
   async playTrack(path: string, context?: string, remember = true) {
+    this.aura.engine.cut();
     if (context !== undefined) { if (context !== this.data.context) this.seen.clear(); this.data.context = context; this.forward = []; }
     let track = this.findTrack(path);
     if (!track) {
@@ -763,7 +935,7 @@ export default class AuraPlugin extends Plugin {
     if (changed) {
       this.keepPlace(from);
       if (remember && from) this.back = [...this.back, from].slice(-200);
-      if (!path.startsWith(EXT)) this.audio.src = this.app.vault.adapter.getResourcePath(path);
+      if (this.direct(path)) { const old = this.audio.src; this.audio.src = this.app.vault.adapter.getResourcePath(path); this.release(old); }
       else if (!await this.setSource(path)) { if (this.data.currentTrack === path && ++this.errors <= 5) void this.next(true); return; }
       this.audio.currentTime = 0;
       this.audio.playbackRate = this.data.settings.speed;
@@ -792,8 +964,9 @@ export default class AuraPlugin extends Plugin {
     } else this.audio.pause();
     this.refreshStatus();
   }
-  stop() { if (this.activeLink) { this.activeLink.send("stopVideo"); return; } this.audio.pause(); try { this.audio.currentTime = 0; } catch { /* no track is loaded yet */ } this.wanted = false; this.data.position = 0; this.saveSoon(); this.refreshStatus(); }
+  stop() { this.aura.engine.cut(); if (this.activeLink) { this.activeLink.send("stopVideo"); return; } this.audio.pause(); try { this.audio.currentTime = 0; } catch { /* no track is loaded yet */ } this.wanted = false; this.data.position = 0; this.saveSoon(); this.refreshStatus(); }
   groupOf(t: Track, kind: string) {
+    if (kind === "genre") return t.genre || "Unknown genre";
     if (kind === "artist") return t.artist || "Unknown artist";
     if (kind === "album") return t.album || "Unknown album";
     return t.path.split("/").slice(0, -1).join("/") || "Vault root";
@@ -808,13 +981,24 @@ export default class AuraPlugin extends Plugin {
     return [...new Set(found.map(f => f.path))];
   }
   listTracks(name: string): string[] {
+    if (name === `${G}added`) return this.data.tracks.filter(t => t.added).sort((a, b) => (b.added || 0) - (a.added || 0)).slice(0, 100).map(t => t.path);
+    if (name.startsWith(SMART)) { const s = this.aura.smart(name.slice(SMART.length)); return s ? this.aura.smartTracks(s) : []; }
     const own = this.data.playlists.find(p => p.name === name && name !== "All Music");
-    const m = own ? null : name.match(new RegExp(`^${G}(artist|album|folder|note):([\\s\\S]*)$`));
+    const m = own ? null : name.match(new RegExp(`^${G}(artist|album|genre|folder|note):([\\s\\S]*)$`));
     if (m) return m[1] === "note" ? this.noteTracks(m[2]) : this.data.tracks.filter(t => this.groupOf(t, m[1]) === m[2]).map(t => t.path);
     const list = name === FAVORITES ? this.data.favorites : own?.tracks;
     return (list || this.data.tracks.map(t => t.path)).filter(p => !!this.findTrack(p));
   }
   activeList() { return this.listTracks(this.data.context); }
+  /** True when an automatic "next" would really move on. Used before starting a crossfade. */
+  hasNext() {
+    const list = this.activeList(), here = this.data.currentTrack;
+    if (this.data.queue.some(p => !!this.findTrack(p)) || this.forward.length) return true;
+    if (this.data.settings.repeat === "all") return list.some(p => p !== here);
+    if (this.data.shuffle) return list.some(p => p !== here && !this.seen.has(p));
+    const i = list.indexOf(list.includes(here) ? here : this.anchor);
+    return i + 1 < list.length;
+  }
   async next(fromEnded = false) {
     if (!fromEnded && this.activeLink) { this.activeLink.send("nextVideo"); return; }
     const queue = this.data.queue.filter(p => !!this.findTrack(p));
@@ -851,16 +1035,17 @@ export default class AuraPlugin extends Plugin {
     }
     if (target) await this.playTrack(target, undefined, false); else this.audio.currentTime = 0;
   }
-  toggleShuffle() { this.data.shuffle = !this.data.shuffle; this.seen = new Set([this.data.currentTrack]); this.forward = []; this.saveSoon(); this.refreshViews(); }
+  toggleShuffle() { this.data.shuffle = !this.data.shuffle; this.seen = new Set([this.data.currentTrack]); this.forward = []; this.activeLink?.send("setShuffle", [this.data.shuffle]); this.saveSoon(); this.refreshViews(); }
   cycleRepeat() {
     const modes: RepeatMode[] = ["off", "one", "all"];
     const i = modes.indexOf(this.data.settings.repeat);
     this.data.settings.repeat = modes[(i + 1) % modes.length];
+    this.activeLink?.send("setLoop", [this.data.settings.repeat !== "off"]);
     this.saveSoon(); this.refreshViews();
     new Notice(`Aura repeat: ${this.data.settings.repeat}`);
   }
   setVolume(value: number) { this.audio.volume = Math.max(0, Math.min(1, value)); this.data.settings.volume = this.audio.volume; this.activeLink?.send("setVolume", [Math.round(this.audio.volume * 100)]); this.saveSoon(); }
-  setSpeed(value: number) { this.audio.defaultPlaybackRate = value; this.audio.playbackRate = value; this.data.settings.speed = value; this.saveSoon(); }
+  setSpeed(value: number) { this.audio.defaultPlaybackRate = value; this.audio.playbackRate = value; this.data.settings.speed = value; this.activeLink?.send("setPlaybackRate", [value]); this.saveSoon(); }
   private endFade() {
     if (this.fade === null) return;
     window.clearInterval(this.fade); this.fade = null; this.audio.volume = this.data.settings.volume;
@@ -871,6 +1056,7 @@ export default class AuraPlugin extends Plugin {
     this.sleepTimer = null; this.endFade(); this.data.settings.sleepMinutes = minutes; this.sleepEnd = Date.now() + minutes * 60000;
     if (minutes > 0) this.sleepTimer = window.setTimeout(() => {
       let step = 20;
+      this.aura.engine.cut();
       this.fade = window.setInterval(() => {
         this.audio.volume = this.data.settings.volume * Math.max(0, --step) / 20;
         this.activeLink?.send("setVolume", [Math.round(this.audio.volume * 100)]);
@@ -888,9 +1074,13 @@ export default class AuraPlugin extends Plugin {
     const t = this.findTrack(path); if (t) t.favorite = set.has(path);
     this.saveSoon(); this.refreshViews();
   }
+  private nameTaken(name: string, self?: Playlist) {
+    const wanted = name.toLowerCase();
+    return [...this.data.playlists.filter(p => p !== self), ...this.data.x.smart].some(p => p.name.toLowerCase() === wanted);
+  }
   createPlaylist(name: string) {
     const clean = name.trim();
-    if (!clean || this.data.playlists.some(p => p.name.toLowerCase() === clean.toLowerCase())) { new Notice("Aura: playlist name is empty or already exists."); return; }
+    if (!clean || this.nameTaken(clean)) { new Notice("Aura: playlist name is empty or already exists."); return; }
     this.data.playlists.push({ name: clean, tracks: [] }); this.saveSoon(); this.refreshViews();
   }
   addToPlaylist(name: string, path: string) {
@@ -900,10 +1090,23 @@ export default class AuraPlugin extends Plugin {
   renamePlaylist(oldName: string, name: string) {
     const p = this.data.playlists.find(x => x.name === oldName);
     if (!p || name === oldName) return;
-    if (this.data.playlists.some(x => x !== p && x.name.toLowerCase() === name.toLowerCase())) { new Notice("Aura: that playlist name already exists."); return; }
-    p.name = name; if (this.data.context === oldName) this.data.context = name; if (this.openList === oldName) this.openList = name; this.saveSoon(); this.refreshViews();
+    if (this.nameTaken(name, p)) { new Notice("Aura: that playlist name already exists."); return; }
+    p.name = name; this.retarget(oldName, name); if (this.data.context === oldName) this.data.context = name; if (this.openList === oldName) this.openList = name; this.saveSoon(); this.refreshViews();
   }
-  deletePlaylist(name: string) { this.data.playlists = this.data.playlists.filter(p => p.name !== name); this.saveSoon(); this.refreshViews(); }
+  /** Folder assignments and focus music follow a renamed playlist, or are cleared with a deleted one. */
+  private retarget(from: string, to: string) {
+    const { folders, options } = this.data.x;
+    for (const [key, value] of Object.entries(folders)) if (value === from) { if (to) folders[key] = to; else delete folders[key]; }
+    if (options.workList === from) options.workList = to;
+    if (options.restList === from) options.restList = to;
+  }
+  deletePlaylist(name: string) {
+    this.data.playlists = this.data.playlists.filter(p => p.name !== name);
+    if (this.data.context === name) { this.data.context = ""; this.seen.clear(); this.forward = []; }
+    if (this.openList === name) this.openList = "";
+    this.retarget(name, "");
+    this.saveSoon(); this.refreshViews();
+  }
   editList(list: string[], from: number, to?: number) {
     if (to !== undefined && (to < 0 || to >= list.length)) return;
     const [item] = list.splice(from, 1);
@@ -924,35 +1127,42 @@ export default class AuraPlugin extends Plugin {
     this.data.context = swapList(this.data.context); this.openList = swapList(this.openList);
     this.back = this.back.map(swap); this.forward = this.forward.map(swap);
     this.seen = new Set(Array.from(this.seen, swap)); this.anchor = swap(this.anchor);
+    mapPaths(this.data.x, swap);
+    this.data.x.folders = Object.fromEntries(Object.entries(this.data.x.folders).map(([k, v]) => [swap(k), v]));
     this.indexed = null;
     if (this.data.currentTrack !== playingPath && this.audio.src) {
       const at = this.audio.currentTime, playing = !this.audio.paused;
-      this.audio.src = this.app.vault.adapter.getResourcePath(this.data.currentTrack);
-      this.audio.currentTime = at;
-      if (playing) void this.audio.play().catch(() => undefined);
+      const resume = () => { this.audio.currentTime = at; if (playing) void this.audio.play().catch(() => undefined); };
+      if (this.direct(this.data.currentTrack)) { this.audio.src = this.app.vault.adapter.getResourcePath(this.data.currentTrack); resume(); }
+      else void this.setSource(this.data.currentTrack).then(ok => { if (ok) resume(); });
     }
     this.saveSoon(); this.refreshViews();
   }
   private removePath(path: string) {
     const keep = (p: string) => p !== path && !p.startsWith(path + "/");
-    if (this.data.currentTrack && !keep(this.data.currentTrack)) { this.audio.pause(); this.audio.removeAttribute("src"); this.audio.load(); this.data.currentTrack = ""; this.data.position = 0; }
+    if (this.data.currentTrack && !keep(this.data.currentTrack)) { this.aura.engine.cut(); this.audio.pause(); this.audio.removeAttribute("src"); this.audio.load(); this.data.currentTrack = ""; this.data.position = 0; }
     this.data.tracks = this.data.tracks.filter(t => keep(t.path));
     this.data.playlists.forEach(p => { p.tracks = p.tracks.filter(keep); });
     this.data.favorites = this.data.favorites.filter(keep);
     this.data.history = this.data.history.filter(keep);
     this.data.queue = this.data.queue.filter(keep);
     this.back = this.back.filter(keep); this.forward = this.forward.filter(keep);
+    mapPaths(this.data.x, p => keep(p) ? p : "");
     this.saveSoon(); this.refreshViews();
   }
+  /** A smart playlist can be named anywhere a playlist can; a normal playlist wins. */
+  listKey(name: string) { return !this.data.playlists.some(p => p.name === name) && this.aura.smart(name) ? SMART + name : name; }
   async playPlaylist(name: string): Promise<boolean> {
     const p = this.data.playlists.find(x => x.name === name);
-    const list = p || name === FAVORITES || name.startsWith(G) ? this.listTracks(name) : [];
+    const key = this.listKey(name);
+    const list = p || key !== name || name === FAVORITES || name.startsWith(G) ? this.listTracks(key) : [];
     if (!list.length) { new Notice("Aura: this playlist is empty."); return false; }
     this.seen.clear();
-    await this.playTrack(list[this.data.shuffle ? Math.floor(Math.random() * list.length) : 0], name);
+    await this.playTrack(list[this.data.shuffle ? Math.floor(Math.random() * list.length) : 0], key);
     return true;
   }
   refreshProgressDisplays() {
+    this.aura.emit();
     this.cards.forEach((shown, el) => {
       if (el.isConnected) this.cards.set(el, true);
       else if (shown) { this.cards.delete(el); return; }
@@ -960,20 +1170,26 @@ export default class AuraPlugin extends Plugin {
     });
   }
   refreshStatus() {
-    this.statusEl?.setText(this.audio?.paused ? "Aura · Paused" : `Aura · ${this.currentTrack?.title || "Playing"}`);
+    const focus = this.aura.focusText;
+    this.statusEl?.setText((this.activeLink ? (this.playing ? "Aura · YouTube" : "Aura · Paused") : this.audio?.paused ? "Aura · Paused" : `Aura · ${this.currentTrack?.title || "Playing"}`) + (focus ? ` · ${focus}` : ""));
     this.refreshProgressDisplays();
   }
   private views() { return this.app.workspace.getLeavesOfType(VIEW_TYPE).map(leaf => leaf.view).filter((v): v is AuraView => v instanceof AuraView); }
   refreshTrack() { this.refreshStatus(); this.views().forEach(v => v.updateTrack()); }
   refreshViews() { // merge bursts of changes into one rebuild
     this.refreshStatus();
-    if (this.viewTimer === null) this.viewTimer = window.setTimeout(() => { this.viewTimer = null; this.views().forEach(v => v.render()); }, 50);
+    if (this.viewTimer === null) this.viewTimer = window.setTimeout(() => { this.viewTimer = null; this.views().forEach(v => v.render()); this.app.workspace.getLeavesOfType(NOW_VIEW).forEach(l => { if (l.view instanceof NowPlayingView) l.view.reload(); }); }, 50);
   }
   async activateView() {
     let leaf: WorkspaceLeaf | null = this.app.workspace.getLeavesOfType(VIEW_TYPE)[0];
     if (!leaf) leaf = this.app.workspace.getRightLeaf(false);
     if (!leaf) return;
     await leaf.setViewState({ type: VIEW_TYPE, active: true });
+    await this.app.workspace.revealLeaf(leaf);
+  }
+  async openNowPlaying() {
+    let leaf: WorkspaceLeaf | undefined = this.app.workspace.getLeavesOfType(NOW_VIEW)[0];
+    if (!leaf) { leaf = this.app.workspace.getLeaf("tab"); await leaf.setViewState({ type: NOW_VIEW, active: true }); }
     await this.app.workspace.revealLeaf(leaf);
   }
   private createStatusBar() {
@@ -993,9 +1209,14 @@ export default class AuraPlugin extends Plugin {
     wrapper.dataset.playlist = options.playlist || "";
     wrapper.dataset.title = options.title || "Aura Player";
     wrapper.dataset.compact = options.compact || "false";
+    const compact = options.compact?.toLowerCase() === "true" || options.layout?.toLowerCase() === "compact";
+    const problem = options.playlist && !this.data.playlists.some(p => p.name === options.playlist) && !this.aura.smart(options.playlist) ? `No playlist named “${options.playlist}”.` : "";
+    const wanted = options.track ? this.data.tracks.find(t => t.path === options.track || t.title.toLowerCase() === options.track.toLowerCase()) : undefined;
     const child = new MarkdownRenderChild(wrapper);
     ctx.addChild(child);
-    this.buildPlayer(wrapper, options.compact?.toLowerCase() === "true", options.playlist, true);
+    this.buildPlayer(wrapper, compact, options.playlist, this.data.x.options.linkPlayer);
+    if (problem || (options.track && !wanted)) wrapper.createDiv({ cls: "aura-empty", attr: { role: "alert" }, text: problem || `Track not found: ${options.track}` });
+    if (wanted) wrapper.createEl("button", { cls: "aura-action", text: `Play track: ${wanted.title}` }).addEventListener("click", () => void this.playClip(wanted.path, options.start, options.end));
     if (options.title) {
       const eyebrow = wrapper.querySelector<HTMLElement>(".aura-eyebrow");
       if (eyebrow) eyebrow.setText(options.title);
@@ -1004,6 +1225,22 @@ export default class AuraPlugin extends Plugin {
       const launch = wrapper.createEl("button", { cls: "aura-action aura-embed-playlist", text: `Play playlist: ${options.playlist}` });
       launch.addEventListener("click", () => void this.playPlaylist(options.playlist));
     }
+  }
+  private clipStop: (() => void) | null = null;
+  async playClip(path: string, start = "", end = "") {
+    const seconds = (v: string) => v.replace(/["']/g, "").split(":").reduce((sum, x) => sum * 60 + (Number(x) || 0), 0);
+    this.clipStop?.();
+    await this.playTrack(path, "");
+    if (this.data.currentTrack !== path) return;
+    if (start) this.audio.currentTime = seconds(start);
+    const stopAt = seconds(end);
+    if (!stopAt) return;
+    const watch = () => {
+      if (this.data.currentTrack !== path) this.clipStop?.();
+      else if (this.audio.currentTime >= stopAt) { this.clipStop?.(); this.audio.pause(); }
+    };
+    this.clipStop = () => { this.audio.removeEventListener("timeupdate", watch); this.clipStop = null; };
+    this.audio.addEventListener("timeupdate", watch);
   }
   private mountWikilinks(root: HTMLElement) {
     root.querySelectorAll<HTMLElement>(".internal-embed").forEach(embed => {
@@ -1029,13 +1266,15 @@ export default class AuraPlugin extends Plugin {
     const time = el.querySelector<HTMLElement>(".aura-time");
     if (title) title.setText(track?.title || "Choose a track");
     if (artist) artist.setText(track ? track.artist || track.path : "Your vault music library");
-    const icon = this.audio.paused ? "play" : "pause";
+    const mute = el.querySelector<HTMLButtonElement>("[data-action='mute']"), muted = this.muted ? "volume-x" : "volume-2";
+    if (mute && mute.dataset.icon !== muted) { mute.dataset.icon = muted; setIcon(mute, muted); mute.setAttribute("aria-pressed", String(this.muted)); }
+    const icon = this.playing ? "pause" : "play";
     if (play && play.dataset.icon !== icon) { play.dataset.icon = icon; play.empty(); setIcon(play, icon); }
-    if (progress) { progress.max = String(this.audio.duration || 0); progress.value = String(this.audio.currentTime || 0); }
-    if (time) time.setText(formatTime(this.audio.duration));
-    el.querySelector<HTMLElement>(".aura-elapsed")?.setText(formatTime(this.audio.currentTime));
+    if (progress) { progress.max = String(this.length); progress.value = String(this.position); }
+    if (time) time.setText(this.showRemaining ? `-${formatTime(Math.max(0, this.length - this.position))}` : formatTime(this.length));
+    el.querySelector<HTMLElement>(".aura-elapsed")?.setText(formatTime(this.position));
     const status = el.querySelector<HTMLElement>(".aura-state");
-    if (status) status.setText(this.audio.paused ? "PAUSED" : "NOW PLAYING");
+    if (status) status.setText(this.activeLink ? (this.playing ? "NOW PLAYING" : this.activeLink.info?.state === 2 ? "PAUSED" : "YOUTUBE") : this.audio.error && this.audio.src ? "ERROR" : this.audio.paused ? "PAUSED" : this.audio.readyState < 3 ? "LOADING" : "NOW PLAYING");
     const set = (sel: string, v: string) => { const c = el.querySelector<HTMLInputElement>(sel); if (c && c !== el.ownerDocument.activeElement) c.value = v; };
     set(".aura-volume", String(this.audio.volume));
     set("[data-action='speed']", String(this.data.settings.speed));
@@ -1058,8 +1297,10 @@ export default class AuraPlugin extends Plugin {
     terms.createEl("a", { text: "Google Privacy Policy", href: "https://policies.google.com/privacy" });
     terms.createSpan({ text: "." });
     const holder = box.createDiv();
-    let own: LinkControl | null = null, frame: HTMLElement | null = null, state = -1;
-    const close = () => { if (this.link === own) this.link = null; own = null; frame = null; holder.empty(); stop.hide(); };
+    let own: LinkControl | null = null, frame: HTMLElement | null = null, poll: number | null = null;
+    let ending = { index: -1, at: 0 }, rewound = false;
+    let info: LinkInfo = { state: -1, time: 0, duration: 0, muted: false, index: -1 }, ready = false, single = false, heard = false;
+    const close = () => { const was = own !== null; this.openLinks.delete(close); if (this.link === own) this.link = null; own = null; frame = null; if (poll !== null) window.clearInterval(poll); poll = null; holder.empty(); stop.hide(); if (was) this.refreshStatus(); };
     // Phones use an iframe, which reports its state and takes commands through messages
     const post = (message: object) => (frame as HTMLIFrameElement | null)?.contentWindow?.postMessage(JSON.stringify(message), "https://www.youtube.com");
     const start = () => {
@@ -1076,32 +1317,79 @@ export default class AuraPlugin extends Plugin {
         ? { src, httpreferrer: "https://md.obsidian", title: "Link player" }
         : { src: `${src}&enablejsapi=1`, allow: "autoplay; encrypted-media", referrerpolicy: "strict-origin-when-cross-origin", title: "Link player" };
       const el = holder.createEl((desktop ? "webview" : "iframe") as "iframe", { cls: "aura-link-frame", attr });
-      frame = el; state = -1;
-      const send = (func: string, args: number[] = []) => {
+      frame = el; info = { state: -1, time: 0, duration: 0, muted: this.audio.muted, index: -1 }; ending = { index: -1, at: 0 }; rewound = false; ready = false; heard = false; single = !src.includes("list=");
+      const send = (func: string, args: (number | boolean)[] = []) => {
+        if (func === "nextVideo" || func === "previousVideo") ending.at = 0; // a chosen skip is not undone
         if (desktop) {
           const view = el as unknown as { executeJavaScript(code: string, userGesture: boolean): Promise<unknown> };
           try { void view.executeJavaScript(linkScript(func, args), true).catch(() => {}); } catch { /* still loading */ }
-        } else post({ event: "command", func: func === "toggle" ? (state === 1 || state === 3 ? "pauseVideo" : "playVideo") : func, args });
+        } else post({ event: "command", func: func === "toggle" ? (info.state === 1 || info.state === 3 ? "pauseVideo" : "playVideo") : func, args });
       };
-      own = this.link = { el, send, close };
+      own = this.link = { el, info, send, close };
+      this.openLinks.set(close, hear);
       el.addEventListener(desktop ? "did-finish-load" : "load", () => {
         if (!desktop) post({ event: "listening", id: 1, channel: "widget" });
         send("setVolume", [Math.round(this.audio.volume * 100)]);
       });
+      if (desktop) {
+        el.addEventListener("media-started-playing", () => { if (frame === el) update({ state: 1 }); });
+        el.addEventListener("media-paused", () => { if (frame === el && info.state !== 0) update({ state: 2 }); });
+      } else poll = window.setInterval(() => {
+        // YouTube can miss the first hello, so keep asking until it answers
+        if (heard) return;
+        post({ event: "listening", id: 1, channel: "widget" });
+        post({ event: "command", func: "addEventListener", args: ["onStateChange"] });
+      }, 500);
+      // The desktop web view cannot message the app, so ask it for its state instead.
+      if (desktop) poll = window.setInterval(() => {
+        const view = el as unknown as { executeJavaScript(code: string): Promise<unknown> };
+        try { void view.executeJavaScript(LINK_STATE).then(text => { if (frame === el && typeof text === "string" && text) update(JSON.parse(text) as Partial<LinkInfo>); }).catch(() => {}); } catch { /* still loading */ }
+      }, 500);
       stop.show();
     };
     close();
-    this.registerDomEvent(window, "message", (e: MessageEvent) => {
+    const update = (next: Partial<LinkInfo>) => {
+      const before = info.state;
+      (["state", "time", "duration", "index"] as const).forEach(k => { const v = next[k]; if (typeof v === "number") info[k] = v; });
+      if (typeof next.muted === "boolean") info.muted = next.muted;
+      // apply the player's saved settings once it is really playing
+      if (!ready && info.state === 1) {
+        ready = true;
+        own?.send("setVolume", [Math.round(this.audio.volume * 100)]);
+        own?.send(this.audio.muted ? "mute" : "unMute");
+        own?.send("setPlaybackRate", [this.data.settings.speed]);
+        own?.send("setShuffle", [this.data.shuffle]);
+        own?.send("setLoop", [this.data.settings.repeat !== "off"]);
+        info.muted = this.audio.muted;
+      }
+      // YouTube only loops playlists, so a single video is restarted here
+      if (before !== 0 && info.state === 0 && single && this.data.settings.repeat !== "off") { own?.send("seekTo", [0, true]); own?.send("playVideo"); }
+      // Repeat one: rewind just before the end, so a playlist does not move on
+      const nearEnd = info.duration > 5 && info.time >= info.duration - 1.5;
+      if (this.data.settings.repeat !== "one") { ending.at = 0; rewound = false; }
+      else {
+        if (ending.at && Date.now() - ending.at < 4000 && info.index !== ending.index) {
+          ending.at = 0;
+          own?.send("playVideoAt", [ending.index]); // it moved on anyway, so go back
+        } else if (nearEnd && !single && info.index >= 0) ending = { index: info.index, at: Date.now() };
+        if (!nearEnd) rewound = false;
+        else if (!rewound && info.state === 1) { rewound = true; own?.send("seekTo", [0, true]); own?.send("playVideo"); }
+      }
+      this.refreshStatus();
+    };
+    const hear = (e: MessageEvent) => {
       if (!frame || e.origin !== "https://www.youtube.com" || e.source !== (frame as HTMLIFrameElement).contentWindow) return;
       try {
-        const info = (JSON.parse(String(e.data)) as { info?: { playerState?: number } }).info;
-        if (typeof info?.playerState === "number") state = info.playerState;
+        const message = JSON.parse(String(e.data)) as { event?: string; info?: number | { playerState?: number; currentTime?: number; duration?: number; muted?: boolean; playlistIndex?: number } };
+        heard = true;
+        const got = message.info;
+        if (message.event === "onStateChange" && typeof got === "number") update({ state: got });
+        else if (got && typeof got === "object") update({ state: got.playerState, time: got.currentTime, duration: got.duration, muted: got.muted, index: got.playlistIndex });
       } catch { /* not a player message */ }
-    });
+    };
     play.addEventListener("click", start);
     stop.addEventListener("click", close);
     input.addEventListener("keydown", e => { if (e.key === "Enter") start(); });
-    this.registerDomEvent(this.audio, "play" as keyof HTMLElementEventMap, close);
   }
   buildPlayer(root: HTMLElement, compact: boolean, playlist = "", links = false) {
     root.empty();
@@ -1117,13 +1405,14 @@ export default class AuraPlugin extends Plugin {
     this.renderVaultSearch(root);
     const seek = root.createEl("input", { cls: "aura-seek", attr: { type: "range", min: "0", max: String(this.audio.duration || 0), step: "0.1", "aria-label": "Seek" } });
     seek.dataset.action = "seek"; seek.value = String(this.audio.currentTime || 0);
-    seek.addEventListener("input", () => { this.audio.currentTime = Number(seek.value); });
+    seek.addEventListener("input", () => this.seekTo(Number(seek.value)));
     const times = root.createDiv({ cls: "aura-times" });
     times.createSpan({ cls: "aura-elapsed" });
-    times.createSpan({ cls: "aura-time" });
+    const total = times.createEl("button", { cls: "aura-time", attr: { title: "Show remaining or total time" } });
+    total.addEventListener("click", () => { this.showRemaining = !this.showRemaining; this.refreshProgressDisplays(); });
     const controls = root.createDiv({ cls: "aura-controls" });
     makeButton(controls, "Previous", "skip-back", "aura-small", () => void this.previous());
-    const play = makeButton(controls, "Play or pause", this.audio.paused ? "play" : "pause", "aura-play", () => void (!this.activeLink && playlist && this.audio.paused && this.data.context !== playlist ? this.playPlaylist(playlist) : this.togglePlayback()));
+    const play = makeButton(controls, "Play or pause", this.audio.paused ? "play" : "pause", "aura-play", () => void (!this.activeLink && playlist && this.audio.paused && this.data.context !== this.listKey(playlist) ? this.playPlaylist(playlist) : this.togglePlayback()));
     play.dataset.action = "play";
     makeButton(controls, "Next", "skip-forward", "aura-small", () => void this.next());
     makeButton(controls, "Stop", "square", "aura-small", () => this.stop());
@@ -1137,16 +1426,16 @@ export default class AuraPlugin extends Plugin {
     makeButton(extras, `Repeat ${this.data.settings.repeat}`, "repeat", "aura-repeat", () => this.cycleRepeat());
     const sleep = extras.createEl("select", { cls: "aura-select", attr: { "aria-label": "Sleep timer" } });
     [0, 5, 10, 15, 25, 30, 45, 50, 60, 90].forEach(v => sleep.createEl("option", { value: String(v), text: v === 0 ? "Sleep off" : `${v} min` }));
-    makeButton(extras, "Favorite current song", "heart", "", () => {
-      const path = this.data.currentTrack;
-      if (!path) return;
-      this.data.favorites = this.data.favorites.includes(path) ? this.data.favorites.filter(x => x !== path) : [...this.data.favorites, path];
-      this.saveSoon(); this.refreshViews();
-    }).dataset.action = "fav";
+    makeButton(extras, "Favorite current song", "heart", "", () => { if (this.data.currentTrack) this.toggleFavorite(this.data.currentTrack); }).dataset.action = "fav";
     root.createDiv({ cls: "aura-muted aura-left" });
     sleep.dataset.action = "sleep"; sleep.value = String(this.data.settings.sleepMinutes); sleep.addEventListener("change", () => this.setSleep(Number(sleep.value)));
-    makeButton(extras, "Focus session", "timer", "", () => this.focusSession());
+    makeButton(extras, "Focus session", "timer", "", () => this.aura.focusSession());
     makeButton(extras, "Copy timestamp link", "link", "", () => this.timestampLink());
+    makeButton(extras, "Mute or unmute", "volume-2", "", () => this.toggleMute()).dataset.action = "mute";
+    makeButton(extras, "Now Playing and lyrics", "maximize-2", "", () => void this.openNowPlaying());
+    makeButton(extras, "Track details", "info", "", () => this.aura.details());
+    if (!this.data.x.options.showSpeed) speed.addClass("aura-hidden");
+    if (!this.data.x.options.showSleep) sleep.addClass("aura-hidden");
     this.updateEmbed(root);
   }
 }
@@ -1164,7 +1453,7 @@ export class AuraView extends ItemView {
   getIcon() { return "audio-lines"; }
   async onOpen() {
     this.contentEl.empty();
-    this.plugin.buildLinkPlayer(this.contentEl.createDiv({ cls: "aura-link" }));
+    if (this.plugin.data.x.options.linkPlayer) this.plugin.buildLinkPlayer(this.contentEl.createDiv({ cls: "aura-link" }));
     this.body = this.contentEl.createDiv();
     this.render();
   }
@@ -1177,18 +1466,18 @@ export class AuraView extends ItemView {
     makeButton(row, "Remove", "x", "aura-tiny", () => this.plugin.editList(list, i));
   }
   private renderList(c: HTMLElement, name: string) {
-    const recent = name === RECENT;
+    const recent = name === RECENT || name === `${G}added`;
     const playlist = this.plugin.data.playlists.find(p => p.name === name);
     if (!playlist && name.startsWith(`${G}by:`)) {
       const kind = name.slice(4);
       [...new Set(this.plugin.data.tracks.map(t => this.plugin.groupOf(t, kind)))].sort().forEach(group => c.createEl("button", { cls: "aura-action", text: group }).addEventListener("click", () => this.toggleList(`${G}${kind}:${group}`)));
       return;
     }
-    const grouped = !playlist && new RegExp(`^${G}(artist|album|folder):`).test(name);
+    const grouped = !playlist && new RegExp(`^${G}(artist|album|genre|folder):`).test(name);
     if (!recent && !grouped && name !== FAVORITES && !playlist) return;
-    const paths = recent ? this.plugin.data.history : grouped ? this.plugin.listTracks(name) : playlist ? playlist.tracks : this.plugin.data.favorites;
+    const paths = name === `${G}added` ? this.plugin.listTracks(name) : recent ? this.plugin.data.history : grouped ? this.plugin.listTracks(name) : playlist ? playlist.tracks : this.plugin.data.favorites;
     const editable = !recent && !grouped && name !== "All Music";
-    c.createEl("h3", { cls: "aura-section-title", text: recent ? "Recently played" : playlist ? name : name.replace(new RegExp(`^${G}(\\w+:)?`), "") });
+    c.createEl("h3", { cls: "aura-section-title", text: name === `${G}added` ? "Recently added" : recent ? "Recently played" : playlist ? name : name.replace(new RegExp(`^${G}(\\w+:)?`), "") });
     if (!recent) c.createEl("button", { cls: "aura-action", text: "Play all" }).addEventListener("click", () => void this.plugin.playPlaylist(name));
     if (!paths.length) c.createDiv({ cls: "aura-empty", text: "Nothing here yet. Add songs from the music library below." });
     let dragged = -1;
@@ -1224,7 +1513,12 @@ export class AuraView extends ItemView {
     const queue = this.queueEl;
     if (!queue) return;
     queue.empty();
-    if (this.plugin.data.queue.length) queue.createEl("button", { cls: "aura-action", text: "Clear queue" }).addEventListener("click", () => this.plugin.clearQueue());
+    if (this.plugin.data.queue.length) queue.createEl("button", { cls: "aura-action", text: "Clear queue" }).addEventListener("click", () => {
+      if (this.plugin.data.queue.length < 5) { this.plugin.clearQueue(); return; }
+      new AuraModal(this.plugin.app, `Clear ${this.plugin.data.queue.length} queued songs?`, (el, close) => {
+        el.createEl("button", { cls: "mod-warning", text: "Clear queue" }).addEventListener("click", () => { close(); this.plugin.clearQueue(); });
+      }).open();
+    });
     else queue.createDiv({ cls: "aura-empty", text: "Your queue is empty." });
     this.plugin.data.queue.slice(0, this.queueLimit).forEach((path, i) => {
       const row = queue.createDiv({ cls: "aura-queue-row aura-track-row" });
@@ -1260,10 +1554,7 @@ export class AuraView extends ItemView {
     actions.createEl("button", { text: "Scan storage", cls: "aura-action" }).addEventListener("click", () => this.plugin.confirmStorageScan());
     actions.createEl("button", { text: "Export M3U", cls: "aura-action" }).addEventListener("click", () => void this.plugin.exportM3U());
     actions.createEl("button", { text: "Import M3U", cls: "aura-action" }).addEventListener("click", () => {
-      const input = createEl("input");
-      input.type = "file"; input.accept = ".m3u,.m3u8";
-      input.addEventListener("change", () => { const file = input.files?.[0]; if (file) void file.text().then(text => this.plugin.importM3U(file.name.replace(/\.m3u8?$/i, ""), text)); });
-      input.click();
+      pickFiles(".m3u,.m3u8", false, ([file]) => void file.text().then(text => this.plugin.importM3U(file.name.replace(/\.m3u8?$/i, ""), text)));
     });
     c.createEl("h3", { text: "Playlists", cls: "aura-section-title" });
     this.plugin.data.playlists.forEach(p => {
@@ -1280,13 +1571,17 @@ export class AuraView extends ItemView {
       }).open());
     });
     const lists = c.createDiv({ cls: "aura-section-actions" });
-    for (const [name, label] of [[FAVORITES, "Favorites"], [RECENT, "Recently played"]]) lists.createEl("button", { cls: "aura-action", text: label }).addEventListener("click", () => this.toggleList(name));
-    for (const kind of ["artist", "album", "folder"]) lists.createEl("button", { cls: "aura-action", text: `${kind[0].toUpperCase()}${kind.slice(1)}s` }).addEventListener("click", () => this.toggleList(`${G}by:${kind}`));
+    for (const [name, label] of [[FAVORITES, "Favorites"], [RECENT, "Recently played"], [`${G}added`, "Recently added"]]) lists.createEl("button", { cls: "aura-action", text: label }).addEventListener("click", () => this.toggleList(name));
+    for (const kind of ["artist", "album", "genre", "folder"]) lists.createEl("button", { cls: "aura-action", text: `${kind[0].toUpperCase()}${kind.slice(1)}s` }).addEventListener("click", () => this.toggleList(`${G}by:${kind}`));
+    this.plugin.aura.decorate(c);
     if (this.plugin.openList) this.renderList(c, this.plugin.openList);
     c.createEl("h3", { text: "Music library", cls: "aura-section-title" });
-    const search = c.createEl("input", { cls: "aura-search", attr: { type: "search", placeholder: "Search your music…" } });
+    const search = c.createEl("input", { cls: "aura-search", attr: { type: "search", placeholder: "Search… (genre:jazz year:1990..1999 duration:<180)", "aria-label": "Search library", list: "aura-searches" } });
+    const past = c.createEl("datalist", { attr: { id: "aura-searches" } });
+    this.plugin.data.x.searches.forEach(value => past.createEl("option", { value }));
+    search.addEventListener("change", () => this.plugin.aura.remember(search.value));
     const sort = c.createEl("select", { cls: "aura-select", attr: { "aria-label": "Sort library" } });
-    for (const [value, text] of [["added", "Oldest added"], ["date", "Newest added"], ["title", "Title"], ["artist", "Artist"], ["album", "Album"]]) sort.createEl("option", { value, text });
+    for (const [value, text] of [["added", "Oldest added"], ["date", "Newest added"], ["title", "Title"], ["artist", "Artist"], ["album", "Album"], ["duration", "Duration"], ["year", "Year"], ["plays", "Most played"], ["rating", "Highest rated"]]) sort.createEl("option", { value, text });
     sort.value = this.sort;
     const list = c.createDiv({ cls: "aura-track-list" });
     sort.addEventListener("change", () => { this.sort = sort.value; renderTracks(search.value); });
@@ -1297,6 +1592,10 @@ export class AuraView extends ItemView {
         : this.plugin.data.tracks.filter(t => t.path.startsWith(EXT) || this.plugin.app.vault.getAbstractFileByPath(t.path) instanceof TFile);
       const key = this.sort;
       if (!query.trim() && key === "date") files.reverse();
+      else if (!query.trim() && (key === "duration" || key === "year" || key === "plays" || key === "rating")) {
+        const value = (path: string) => key === "rating" ? this.plugin.data.x.ratings[path] || 0 : this.plugin.findTrack(path)?.[key] || 0;
+        files.sort((a, b) => key === "plays" || key === "rating" ? value(b.path) - value(a.path) : value(a.path) - value(b.path));
+      }
       else if (!query.trim() && key !== "added") {
         const value = (path: string) => { const t = this.plugin.findTrack(path); return String(t?.[key as "title" | "artist" | "album"] || "\uffff"); };
         files.sort((a, b) => value(a.path).localeCompare(value(b.path)));
@@ -1312,6 +1611,7 @@ export class AuraView extends ItemView {
         makeButton(row, this.plugin.data.favorites.includes(track.path) ? "Unfavorite" : "Favorite", "heart", this.plugin.data.favorites.includes(track.path) ? "is-active aura-tiny" : "aura-tiny", () => this.plugin.toggleFavorite(track.path));
         makeButton(row, "Play next", "list-start", "aura-tiny", () => this.plugin.addToQueue(track.path, true));
         makeButton(row, "Add to queue", "list-plus", "aura-tiny", () => this.plugin.addToQueue(track.path));
+        makeButton(row, "Track details", "info", "aura-tiny", () => this.plugin.aura.details(track.path));
         makeButton(row, "Add to playlist", "folder-plus", "aura-tiny", () => {
           const names = this.plugin.data.playlists.map(p => p.name).filter(n => n !== "All Music");
           new AuraModal(this.plugin.app, "Add to playlist", (el, close) => {
@@ -1360,15 +1660,14 @@ class AuraSettingTab extends PluginSettingTab {
       { name: "Listening log", desc: "Add each played track to a daily note named YYYY-MM-DD.", render: (setting: Setting) => { setting.addToggle(t => t.setValue(this.plugin.data.settings.log).onChange(v => { this.plugin.data.settings.log = v; this.plugin.saveSoon(); })); } },
       { name: "Log folder", desc: "Your daily notes folder. Blank means the vault root.", render: (setting: Setting) => { setting.addText(t => t.setValue(this.plugin.data.settings.logFolder).onChange(v => { this.plugin.data.settings.logFolder = v.trim(); this.plugin.saveSoon(); })); } },
       { name: "Resume tracks longer than (minutes)", desc: "Default 10. Use 0 to resume every track.", render: (setting: Setting) => { setting.addText(t => t.setValue(String(this.plugin.data.settings.resumeMinutes)).onChange(v => { if (!v.trim()) return; this.plugin.data.settings.resumeMinutes = Math.max(0, Number(v) || 0); this.plugin.saveSoon(); })); } },
+      ...this.plugin.aura.settingRows(),
       { name: "Scan vault", desc: "Find supported audio files in your vault and add them to All Music.", render: (setting: Setting) => { setting.addButton(b => b.setButtonText("Scan now").onClick(() => void this.plugin.scanVault())); } },
       { name: "Export library data", desc: "Download playlists, favorites, and track metadata as JSON.", render: (setting: Setting) => { setting.addButton(b => b.setButtonText("Export JSON").onClick(() => {
       const path = `aura-library-${Date.now()}.json`;
       void this.plugin.app.vault.adapter.write(path, JSON.stringify(this.plugin.data, null, 2)).then(() => new Notice(`Aura: saved ${path} in your vault.`), () => new Notice("Aura: export failed."));
     })); } },
       { name: "Import library data", desc: "Import an Aura JSON backup. This replaces current Aura library data.", render: (setting: Setting) => { setting.addButton(b => b.setButtonText("Import JSON").onClick(() => {
-      const input = createEl("input"); input.type = "file"; input.accept = "application/json";
-      input.onchange = async () => {
-        const file = input.files?.[0]; if (!file) return;
+      pickFiles("application/json", false, async ([file]) => {
         try {
           const parsed = JSON.parse(await file.text()) as Partial<AuraData>;
           if (!Array.isArray(parsed.tracks) || !Array.isArray(parsed.playlists)) throw new Error("Invalid Aura backup");
@@ -1380,8 +1679,7 @@ class AuraSettingTab extends PluginSettingTab {
             });
           }).open();
         } catch { new Notice("Aura: invalid JSON backup."); }
-      };
-      input.click();
+      });
     })); } },
     ];
   }

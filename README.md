@@ -1,5 +1,25 @@
 # Aura Music Player
 
+## Your notes are bored. So are you.
+
+You open Obsidian to think. Then you leave it to change a song, and the thought is gone.
+
+**Aura puts your music where your ideas already are.** Play your own songs or a YouTube link from the sidebar or right inside a note, without switching apps.
+
+- 🎧 **One player that follows you** from note to note
+- 🎤 **Synced lyrics** that move with your songs
+- 🎛️ **Equalizer, visualizer and crossfade** to make it sound and look like yours
+- ⏱️ **Focus sessions and a sleep timer** for deep work and late nights
+- ✨ **A frosted glass look** that makes your vault feel new
+
+**Free and open source. No Aura account. No tracking.**
+
+**Go on, keep typing in silence. Your crickets sound lovely.**
+
+Or install Aura, press play, and pretend you were always this productive.
+
+> *Warning: may cause head-nodding during serious note-taking. We refuse to apologise.*
+
 A persistent music player for Obsidian. Play the audio files in your vault from a sidebar or from inside any note, with one shared player and a frosted glass look.
 
 Made by [moonlit-pixel](https://github.com/moonlit-pixel).
@@ -19,7 +39,7 @@ MP3, M4A, AAC, WAV, OGG, Opus, FLAC and WebM. Playback depends on what your devi
 
 ## Play from a link
 
-Paste a YouTube video or playlist link at the top of the sidebar player. A playlist plays in order. While a link is open, Aura’s play/pause, next, previous, stop, volume and sleep timer control it. Seek, speed, shuffle and repeat are not connected, so use YouTube’s own controls for those. This needs internet, and some videos cannot be embedded. Private playlists, Watch later and Liked videos do not work. On desktop, Aura loads the player in a web view that identifies Obsidian to YouTube, which helps avoid error 153.
+Paste a YouTube video or playlist link at the top of the sidebar player. A playlist plays in order. While a link is open, Aura’s play/pause, next, previous, stop, seek, volume, mute, speed, shuffle, repeat and sleep timer control it. This needs internet, and some videos cannot be embedded. Private playlists, Watch later and Liked videos do not work. On desktop, Aura loads the player in a web view that identifies Obsidian to YouTube, which helps avoid error 153.
 
 By playing a YouTube link you agree to be bound by the [YouTube Terms of Service](https://www.youtube.com/t/terms). See the [Google Privacy Policy](https://policies.google.com/privacy).
 
@@ -120,9 +140,26 @@ You can assign hotkeys to these.
 - Sidebar player, ribbon icon and status bar
 - Follows your Obsidian theme
 
+## New in 1.9.0
+
+- **Now Playing tab:** large artwork, blurred background, synced lyrics, star rating, visualizer (bars, waveform, circle), keyboard control (space and arrows).
+- **Sound:** crossfade (0–12 s), ten-band equalizer with presets, limiter, bypass, ReplayGain. All off by default.
+- **Lyrics:** `.lrc` and `.txt` files with the song’s name (or in a `lyrics` folder), attach, detach, edit, time-stamp, offset, click a line to seek. Optional LRCLIB search.
+- **Library:** genres, recently added, more tags, edit details inside Aura (files are not changed), tags, ratings, multi-select, extra folders, scan progress and cancel.
+- **Search:** `genre:jazz year:1990..1999 duration:<180 artist:name tag:calm source:vault`, with recent searches.
+- **Playlists:** smart playlists (all or any rules), duplicate, save queue.
+- **Bookmarks:** moments and albums, add to a note, export and import.
+- **Insights:** listening time, top tracks, artists and albums, optional streak, private session, export and reset.
+- **Focus:** Pomodoro with music for work and breaks, history, optional daily-note log.
+- **Notes:** `track:` and `layout: compact` embed options, playlists per folder, log template and heading.
+
+## Privacy
+
+Online lyrics search is off by default. When on, pressing Search sends the song’s title, artist and album to lrclib.net. Nothing else is sent, and there is no telemetry.
+
 ## Not included
 
-Crossfade, gapless playback, equalizer, volume normalization, synced lyrics, smart playlists, and offline streaming.
+True gapless playback and offline streaming.
 
 ## Next and Previous
 
@@ -133,6 +170,8 @@ Next plays the queue first, then follows the list you started from. Previous res
 Choose **Scan storage** and confirm. On Windows, Aura scans every drive letter. On macOS and Linux it scans your home folder and mounted drives. System and hidden folders are skipped, and it stops at 20,000 songs. Aura only reads these files and sends nothing over the network. Phones and tablets do not allow this, and Aura says so.
 
 ## Installation
+
+> **Major update:** version 10.0.0 is a major release. Read the [changelog](CHANGELOG.md) before upgrading.
 
 1. Download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/moonlit-pixel/aura-music-player/releases).
 2. Put them in `<your vault>/.obsidian/plugins/aura-music-player/`.

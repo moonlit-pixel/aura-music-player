@@ -3,6 +3,9 @@
 ### The player says it cannot play a file
 Check that the path is correct and that the file format is supported by your operating system and Obsidian's embedded browser.
 
+### After upgrading to 10.0.0
+This is a major update. Read the [changelog](../CHANGELOG.md) first. If a file will not play on iPhone or iPad, check your iOS version: versions older than iOS 18.7 may not play some Ogg or Opus files.
+
 ### YouTube shows error 153
 Update Obsidian and Aura, then close the link player and play the link again. If it still fails, report it with your Obsidian version and operating system.
 
