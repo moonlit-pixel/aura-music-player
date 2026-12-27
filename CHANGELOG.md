@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.6.0
+## 0.1.6
 
 - Added: play a YouTube or SoundCloud link from the sidebar or a note player, using their embedded players.
 - Fixed: the sidebar panel could open blank.
