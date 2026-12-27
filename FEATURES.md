@@ -1,6 +1,6 @@
 # Aura Music Player 1.5.2: features
 
-A local music player for Obsidian, in the sidebar and inside notes. It needs Obsidian 1.7.2 or newer, needs no account. It uses the network only when you play a YouTube or SoundCloud link.
+A local music player for Obsidian, in the sidebar and inside notes. It needs Obsidian 1.7.2 or newer, needs no account. It uses the network only when you play a YouTube link.
 
 ## Audio formats
 

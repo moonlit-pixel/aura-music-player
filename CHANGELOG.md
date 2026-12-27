@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.1.6
+## 1.7.1
+
+- YouTube links only, with terms links. Removed the desktop workaround.
+
+## 1.6.0
 
 - Added: play a YouTube or SoundCloud link from the sidebar or a note player, using their embedded players.
 - Fixed: the sidebar panel could open blank.

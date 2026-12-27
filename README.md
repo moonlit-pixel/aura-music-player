@@ -19,7 +19,9 @@ MP3, M4A, AAC, WAV, OGG, Opus, FLAC and WebM. Playback depends on what your devi
 
 ## Play from a link
 
-Paste a YouTube or SoundCloud link at the top of the sidebar player. This needs internet, and some videos cannot be embedded.
+Paste a YouTube link at the top of the sidebar player. This needs internet, and some videos cannot be embedded.
+
+By playing a YouTube link you agree to be bound by the [YouTube Terms of Service](https://www.youtube.com/t/terms). See the [Google Privacy Policy](https://policies.google.com/privacy).
 
 ## Playback
 
@@ -166,7 +168,7 @@ compact: true
 
 ## Privacy
 
-Aura itself needs no account and does no tracking. It contacts YouTube or SoundCloud only when you play a link, using their embedded players, which have their own privacy policies. To find music, the plugin lists the files in your vault and keeps those with audio extensions. Your audio stays in your vault, and playlists and settings are saved in Obsidian's plugin data.
+Aura itself needs no account and does no tracking. It contacts YouTube only when you play a link, using its embedded player, which has its own privacy policy. To find music, the plugin lists the files in your vault and keeps those with audio extensions. Your audio stays in your vault, and playlists and settings are saved in Obsidian's plugin data.
 
 ## Development
 

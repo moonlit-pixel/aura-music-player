@@ -1,4 +1,4 @@
-import { requestUrl,
+import {
   App, ItemView, MarkdownPostProcessorContext, MarkdownRenderChild, Notice, Platform,
   Modal, Plugin, PluginSettingTab, Setting, TFile, TFolder, Vault, WorkspaceLeaf, setIcon
 } from "obsidian";
@@ -198,7 +198,6 @@ export function linkEmbed(input: string): string | null {
   if (host === "youtu.be") id = u.pathname.slice(1);
   else if (host === "youtube.com") id = u.searchParams.get("v") ?? u.pathname.match(/^\/(?:shorts|live|embed)\/([^/]+)/)?.[1];
   if (id && /^[\w-]{11}$/.test(id)) return `https://www.youtube.com/embed/${id}?autoplay=1`;
-  if (host === "soundcloud.com") return `https://w.soundcloud.com/player/?url=${encodeURIComponent(u.href)}&auto_play=true`;
   return null;
 }
 
@@ -1028,38 +1027,32 @@ export default class AuraPlugin extends Plugin {
   }
   // Lives outside the redrawn area, so refreshing the library never reloads the player.
   buildLinkPlayer(box: HTMLElement) {
-    const input = box.createEl("input", { cls: "aura-search", attr: { type: "url", placeholder: "Paste a YouTube or SoundCloud link", "aria-label": "Music link" } });
+    const input = box.createEl("input", { cls: "aura-search", attr: { type: "url", placeholder: "Paste a YouTube link", "aria-label": "Music link" } });
     const play = box.createEl("button", { cls: "aura-action", text: "Play link" });
     const stop = box.createEl("button", { cls: "aura-action", text: "Close link player" });
+    const terms = box.createDiv({ cls: "aura-muted" });
+    terms.createSpan({ text: "By playing a link you agree to the " });
+    terms.createEl("a", { text: "YouTube Terms of Service", href: "https://www.youtube.com/t/terms" });
+    terms.createSpan({ text: ". See the " });
+    terms.createEl("a", { text: "Google Privacy Policy", href: "https://policies.google.com/privacy" });
+    terms.createSpan({ text: "." });
     const holder = box.createDiv();
     const close = () => { holder.empty(); stop.hide(); };
-    const start = async () => {
-      let link = input.value.match(/https:\/\/\S+/)?.[0] ?? "";
-      if (link.startsWith("https://on.soundcloud.com/")) {
-        try {
-          const page = (await requestUrl(link)).text;
-          link = page.match(/(?:rel="canonical" href|property="og:url" content)="(https:\/\/soundcloud\.com\/[^"]+)"/)?.[1] ?? "";
-        } catch { link = ""; }
-        if (!link) { new Notice("Aura: could not open that short link. Paste the full soundcloud.com link."); return; }
-      }
+    const start = () => {
+      const link = input.value.match(/https:\/\/\S+/)?.[0] ?? "";
       const src = linkEmbed(link);
-      if (!src) { new Notice("Aura: paste a YouTube or SoundCloud link."); return; }
+      if (!src) { new Notice("Aura: paste a YouTube link."); return; }
       this.stop();
       close();
-      const sc = src.includes("soundcloud");
-      // YouTube refuses Obsidian's app:// address (error 153). A desktop webview can send an https referrer.
-      const webview = !sc && Platform.isDesktopApp;
-      const frame = holder.createEl((webview ? "webview" : "iframe") as "iframe", { attr: webview
-        ? { httpreferrer: "https://obsidian.md", title: "Link player" }
-        : { allow: "autoplay; encrypted-media", referrerpolicy: "strict-origin-when-cross-origin", title: "Link player" } });
-      frame.classList.add("aura-link-frame", sc ? "is-soundcloud" : "is-youtube");
+      const frame = holder.createEl("iframe", { attr: { allow: "autoplay; encrypted-media", referrerpolicy: "strict-origin-when-cross-origin", title: "Link player" } });
+      frame.classList.add("aura-link-frame");
       frame.setAttribute("src", src);
       stop.show();
     };
     close();
-    play.addEventListener("click", () => void start());
+    play.addEventListener("click", start);
     stop.addEventListener("click", close);
-    input.addEventListener("keydown", e => { if (e.key === "Enter") void start(); });
+    input.addEventListener("keydown", e => { if (e.key === "Enter") start(); });
     this.registerDomEvent(this.audio, "play" as keyof HTMLElementEventMap, close);
   }
   buildPlayer(root: HTMLElement, compact: boolean, playlist = "", links = false) {
