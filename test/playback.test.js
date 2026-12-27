@@ -63,3 +63,26 @@ const f=name=>({name,arrayBuffer:async()=>new ArrayBuffer(1)});await q.copyIntoV
 assert.deepEqual(made,['Aura Music/a_.mp3']);console.log('device import test passed')},600);
 
 if (/^  open\(/m.test(require('fs').readFileSync('src/main.ts','utf8'))) throw new Error('A view method named open() hides Obsidian\'s own');
+
+setTimeout(()=>{const {linkEmbed}=require('../main.js'),e='https://www.youtube.com/embed/',v='dQw4w9WgXcQ',l='PL1234567890abcdef';
+const y='https://www.youtube.com/';
+assert.equal(linkEmbed(y+'playlist?list='+l),e+'videoseries?list='+l+'&autoplay=1');
+assert.equal(linkEmbed('https://music.youtube.com/playlist?list='+l),e+'videoseries?list='+l+'&autoplay=1');
+assert.equal(linkEmbed(y+'watch?v='+v+'&list='+l),e+v+'?list='+l+'&autoplay=1');
+assert.equal(linkEmbed('https://youtu.be/'+v+'?list='+l),e+v+'?list='+l+'&autoplay=1');
+assert.equal(linkEmbed(y+'embed/videoseries?list='+l),e+'videoseries?list='+l+'&autoplay=1');
+assert.equal(linkEmbed(y+'watch?v='+v),e+v+'?autoplay=1');
+assert.equal(linkEmbed(y+'watch?v='+v+'&list=WL'),e+v+'?autoplay=1');
+assert.equal(linkEmbed(y+'playlist?list=LL'),null);
+assert.equal(linkEmbed(y+'playlist?list=RD'+v),null);
+assert.equal(linkEmbed('https://example.com/playlist?list='+l),null);
+console.log('playlist link tests passed')},700);
+
+setTimeout(async()=>{const {linkScript}=require('../main.js'),q=new A(),sent=[];q.saveSoon=()=>{};
+let vol=1;q.audio={currentTime:9,paused:true,play:async()=>assert.fail('local audio started'),pause(){assert.fail('local audio touched')},get volume(){return vol},set volume(v){vol=v}};
+q.link={el:{isConnected:true},send:(f,a)=>sent.push(a?f+a:f),close(){}};
+await q.togglePlayback();await q.next();await q.previous();q.stop();q.setVolume(0.5);
+assert.deepEqual(sent,['toggle','nextVideo','previousVideo','stopVideo','setVolume50']);
+const run=(s,state)=>{const got=[];const p={getPlayerState:()=>state,playVideo:()=>got.push('play'),pauseVideo:()=>got.push('pause'),setVolume:v=>got.push(v)};new Function('document',s)({getElementById:()=>p});return got};
+assert.deepEqual(run(linkScript('toggle'),1),['pause']);assert.deepEqual(run(linkScript('toggle'),2),['play']);assert.deepEqual(run(linkScript('setVolume',[40]),1),[40]);
+console.log('link control tests passed')},800);

@@ -1,4 +1,4 @@
-# Aura Music Player 1.7.1: features
+# Aura Music Player 1.8.0: features
 
 A local music player for Obsidian, in the sidebar and inside notes. It needs Obsidian 1.7.2 or newer, needs no account. It uses the network only when you play a YouTube link.
 
@@ -124,5 +124,9 @@ Crossfade, gapless playback, equalizer, volume normalization, synced lyrics, sma
 Choose **Scan storage** and confirm. On Windows, Aura scans every drive letter. On macOS and Linux it scans your home folder and mounted drives. System and hidden folders are skipped, and it stops at 20,000 songs. Aura only reads these files. Phones and tablets do not allow this, and Aura says so.
 
 ## Playback through links
-- Aura can now also play songs through directly through Youtube links.
-- Aura plays songs through by using Youtube links by using Youtube's own player respecting their terms and services.
+
+- Play a YouTube video, or a YouTube or YouTube Music playlist, from a pasted link
+- Uses YouTube’s own embedded player
+- Aura’s play/pause, next, previous, stop, volume and sleep timer control it
+- Desktop workaround for YouTube error 153
+- Needs internet. Private playlists, Watch later and Liked videos do not work

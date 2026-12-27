@@ -197,13 +197,29 @@ export function linkEmbed(input: string): string | null {
   let id: string | null | undefined;
   if (host === "youtu.be") id = u.pathname.slice(1);
   else if (host === "youtube.com") id = u.searchParams.get("v") ?? u.pathname.match(/^\/(?:shorts|live|embed)\/([^/]+)/)?.[1];
-  if (id && /^[\w-]{11}$/.test(id)) return `https://www.youtube.com/embed/${id}?autoplay=1`;
-  return null;
+  else return null;
+  // "videoseries" is YouTube's placeholder for a playlist embed, not a video id
+  const video = id && id !== "videoseries" && /^[\w-]{11}$/.test(id) ? id : "";
+  // the length rule skips Watch later (WL) and Liked videos (LL, LM), which need a sign-in
+  const found = u.searchParams.get("list") ?? "";
+  // mixes (RD…) only play when the link also names a video
+  const list = /^[\w-]{10,}$/.test(found) && (video || !found.startsWith("RD")) ? found : "";
+  if (!video && !list) return null;
+  return `https://www.youtube.com/embed/${video || "videoseries"}?${list ? `list=${list}&` : ""}autoplay=1`;
 }
+
+// Runs inside the desktop web view, on YouTube's player element ("toggle" is Aura's own name).
+export function linkScript(func: string, args: number[] = []): string {
+  return `(()=>{const p=document.getElementById("movie_player");if(!p)return;let f=${JSON.stringify(func)};if(f==="toggle")f=[1,3].includes(p.getPlayerState())?"pauseVideo":"playVideo";p[f]?.(...${JSON.stringify(args)})})()`;
+}
+
+interface LinkControl { el: HTMLElement; send(func: string, args?: number[]): void; close(): void; }
 
 export default class AuraPlugin extends Plugin {
   data: AuraData = cloneData(DEFAULT_DATA);
   audio!: HTMLAudioElement;
+  link: LinkControl | null = null;
+  private get activeLink() { return this.link?.el.isConnected ? this.link : null; }
   sleepTimer: number | null = null;
   statusEl: HTMLElement | null = null;
   statusInterval: number | null = null;
@@ -764,6 +780,7 @@ export default class AuraPlugin extends Plugin {
     this.saveSoon(); this.refreshTrack();
   }
   async togglePlayback() {
+    if (this.activeLink) { this.activeLink.send("toggle"); return; }
     if (this.audio.paused) {
       this.wanted = true;
       if (!this.audio.src) {
@@ -775,7 +792,7 @@ export default class AuraPlugin extends Plugin {
     } else this.audio.pause();
     this.refreshStatus();
   }
-  stop() { this.audio.pause(); try { this.audio.currentTime = 0; } catch { /* no track is loaded yet */ } this.wanted = false; this.data.position = 0; this.saveSoon(); this.refreshStatus(); }
+  stop() { if (this.activeLink) { this.activeLink.send("stopVideo"); return; } this.audio.pause(); try { this.audio.currentTime = 0; } catch { /* no track is loaded yet */ } this.wanted = false; this.data.position = 0; this.saveSoon(); this.refreshStatus(); }
   groupOf(t: Track, kind: string) {
     if (kind === "artist") return t.artist || "Unknown artist";
     if (kind === "album") return t.album || "Unknown album";
@@ -799,6 +816,7 @@ export default class AuraPlugin extends Plugin {
   }
   activeList() { return this.listTracks(this.data.context); }
   async next(fromEnded = false) {
+    if (!fromEnded && this.activeLink) { this.activeLink.send("nextVideo"); return; }
     const queue = this.data.queue.filter(p => !!this.findTrack(p));
     const list = this.activeList();
     const all = this.data.settings.repeat === "all";
@@ -822,6 +840,7 @@ export default class AuraPlugin extends Plugin {
     else this.refreshStatus();
   }
   async previous() {
+    if (this.activeLink) { this.activeLink.send("previousVideo"); return; }
     if (this.audio.currentTime > 3) { this.audio.currentTime = 0; return; }
     let target = this.back.pop();
     while (target && !this.findTrack(target)) target = this.back.pop();
@@ -840,11 +859,12 @@ export default class AuraPlugin extends Plugin {
     this.saveSoon(); this.refreshViews();
     new Notice(`Aura repeat: ${this.data.settings.repeat}`);
   }
-  setVolume(value: number) { this.audio.volume = Math.max(0, Math.min(1, value)); this.data.settings.volume = this.audio.volume; this.saveSoon(); }
+  setVolume(value: number) { this.audio.volume = Math.max(0, Math.min(1, value)); this.data.settings.volume = this.audio.volume; this.activeLink?.send("setVolume", [Math.round(this.audio.volume * 100)]); this.saveSoon(); }
   setSpeed(value: number) { this.audio.defaultPlaybackRate = value; this.audio.playbackRate = value; this.data.settings.speed = value; this.saveSoon(); }
   private endFade() {
     if (this.fade === null) return;
     window.clearInterval(this.fade); this.fade = null; this.audio.volume = this.data.settings.volume;
+    this.activeLink?.send("setVolume", [Math.round(this.data.settings.volume * 100)]);
   }
   setSleep(minutes: number) {
     if (this.sleepTimer !== null) window.clearTimeout(this.sleepTimer);
@@ -853,8 +873,9 @@ export default class AuraPlugin extends Plugin {
       let step = 20;
       this.fade = window.setInterval(() => {
         this.audio.volume = this.data.settings.volume * Math.max(0, --step) / 20;
+        this.activeLink?.send("setVolume", [Math.round(this.audio.volume * 100)]);
         if (step > 0) return;
-        this.audio.pause(); this.endFade(); this.sleepTimer = null; this.data.settings.sleepMinutes = 0; this.refreshViews(); new Notice("Aura: timer finished.");
+        this.audio.pause(); this.activeLink?.send("pauseVideo"); this.endFade(); this.sleepTimer = null; this.data.settings.sleepMinutes = 0; this.refreshViews(); new Notice("Aura: timer finished.");
       }, 1000);
     }, Math.max(0, minutes * 60 - 20) * 1000);
     this.saveSoon(); this.refreshViews();
@@ -1027,7 +1048,7 @@ export default class AuraPlugin extends Plugin {
   }
   // Lives outside the redrawn area, so refreshing the library never reloads the player.
   buildLinkPlayer(box: HTMLElement) {
-    const input = box.createEl("input", { cls: "aura-search", attr: { type: "url", placeholder: "Paste a YouTube link", "aria-label": "Music link" } });
+    const input = box.createEl("input", { cls: "aura-search", attr: { type: "url", placeholder: "Paste a YouTube video or playlist link", "aria-label": "Music link" } });
     const play = box.createEl("button", { cls: "aura-action", text: "Play link" });
     const stop = box.createEl("button", { cls: "aura-action", text: "Close link player" });
     const terms = box.createDiv({ cls: "aura-muted" });
@@ -1037,19 +1058,46 @@ export default class AuraPlugin extends Plugin {
     terms.createEl("a", { text: "Google Privacy Policy", href: "https://policies.google.com/privacy" });
     terms.createSpan({ text: "." });
     const holder = box.createDiv();
-    const close = () => { holder.empty(); stop.hide(); };
+    let own: LinkControl | null = null, frame: HTMLElement | null = null, state = -1;
+    const close = () => { if (this.link === own) this.link = null; own = null; frame = null; holder.empty(); stop.hide(); };
+    // Phones use an iframe, which reports its state and takes commands through messages
+    const post = (message: object) => (frame as HTMLIFrameElement | null)?.contentWindow?.postMessage(JSON.stringify(message), "https://www.youtube.com");
     const start = () => {
       const link = input.value.match(/https:\/\/\S+/)?.[0] ?? "";
       const src = linkEmbed(link);
-      if (!src) { new Notice("Aura: paste a YouTube link."); return; }
+      if (!src) { new Notice("Aura: paste a YouTube video or public playlist link."); return; }
+      this.link?.close();
       this.stop();
       close();
-      const frame = holder.createEl("iframe", { attr: { allow: "autoplay; encrypted-media", referrerpolicy: "strict-origin-when-cross-origin", title: "Link player" } });
-      frame.classList.add("aura-link-frame");
-      frame.setAttribute("src", src);
+      // Desktop Obsidian may send YouTube no Referer (error 153). A webview can set one for this
+      // player only, naming the app as YouTube's rules ask. Phones keep the normal iframe.
+      const desktop = Platform.isDesktopApp;
+      const attr: Record<string, string> = desktop
+        ? { src, httpreferrer: "https://md.obsidian", title: "Link player" }
+        : { src: `${src}&enablejsapi=1`, allow: "autoplay; encrypted-media", referrerpolicy: "strict-origin-when-cross-origin", title: "Link player" };
+      const el = holder.createEl((desktop ? "webview" : "iframe") as "iframe", { cls: "aura-link-frame", attr });
+      frame = el; state = -1;
+      const send = (func: string, args: number[] = []) => {
+        if (desktop) {
+          const view = el as unknown as { executeJavaScript(code: string, userGesture: boolean): Promise<unknown> };
+          try { void view.executeJavaScript(linkScript(func, args), true).catch(() => {}); } catch { /* still loading */ }
+        } else post({ event: "command", func: func === "toggle" ? (state === 1 || state === 3 ? "pauseVideo" : "playVideo") : func, args });
+      };
+      own = this.link = { el, send, close };
+      el.addEventListener(desktop ? "did-finish-load" : "load", () => {
+        if (!desktop) post({ event: "listening", id: 1, channel: "widget" });
+        send("setVolume", [Math.round(this.audio.volume * 100)]);
+      });
       stop.show();
     };
     close();
+    this.registerDomEvent(window, "message", (e: MessageEvent) => {
+      if (!frame || e.origin !== "https://www.youtube.com" || e.source !== (frame as HTMLIFrameElement).contentWindow) return;
+      try {
+        const info = (JSON.parse(String(e.data)) as { info?: { playerState?: number } }).info;
+        if (typeof info?.playerState === "number") state = info.playerState;
+      } catch { /* not a player message */ }
+    });
     play.addEventListener("click", start);
     stop.addEventListener("click", close);
     input.addEventListener("keydown", e => { if (e.key === "Enter") start(); });
@@ -1075,7 +1123,7 @@ export default class AuraPlugin extends Plugin {
     times.createSpan({ cls: "aura-time" });
     const controls = root.createDiv({ cls: "aura-controls" });
     makeButton(controls, "Previous", "skip-back", "aura-small", () => void this.previous());
-    const play = makeButton(controls, "Play or pause", this.audio.paused ? "play" : "pause", "aura-play", () => void (playlist && this.audio.paused && this.data.context !== playlist ? this.playPlaylist(playlist) : this.togglePlayback()));
+    const play = makeButton(controls, "Play or pause", this.audio.paused ? "play" : "pause", "aura-play", () => void (!this.activeLink && playlist && this.audio.paused && this.data.context !== playlist ? this.playPlaylist(playlist) : this.togglePlayback()));
     play.dataset.action = "play";
     makeButton(controls, "Next", "skip-forward", "aura-small", () => void this.next());
     makeButton(controls, "Stop", "square", "aura-small", () => this.stop());

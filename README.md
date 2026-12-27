@@ -19,7 +19,7 @@ MP3, M4A, AAC, WAV, OGG, Opus, FLAC and WebM. Playback depends on what your devi
 
 ## Play from a link
 
-Paste a YouTube link at the top of the sidebar player. This needs internet, and some videos cannot be embedded.
+Paste a YouTube video or playlist link at the top of the sidebar player. A playlist plays in order. While a link is open, Aura’s play/pause, next, previous, stop, volume and sleep timer control it. Seek, speed, shuffle and repeat are not connected, so use YouTube’s own controls for those. This needs internet, and some videos cannot be embedded. Private playlists, Watch later and Liked videos do not work. On desktop, Aura loads the player in a web view that identifies Obsidian to YouTube, which helps avoid error 153.
 
 By playing a YouTube link you agree to be bound by the [YouTube Terms of Service](https://www.youtube.com/t/terms). See the [Google Privacy Policy](https://policies.google.com/privacy).
 

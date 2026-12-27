@@ -12,6 +12,10 @@ Open **Settings → Community plugins → Aura Music Player**.
 
 Use a vault-relative path for music, such as `System/Music/song.mp3`. Avoid absolute operating-system paths.
 
+## YouTube links
+
+There is nothing to configure. Paste a video or playlist link into the box in the sidebar or a note player, then press **Play link**.
+
 ## Note embedding
 
 For the fastest embed, write `![[Aura: Music-player]]` on its own line. Aura intercepts that exact reserved embed target and renders its player. No note with that name is required. For custom title, playlist selection, or compact mode, use the `aura-player` code block described in the README.

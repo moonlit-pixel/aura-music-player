@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.0
+
+- Added: play YouTube and YouTube Music playlist links.
+- Added: play/pause, next, previous, stop, volume and sleep timer work with YouTube links.
+- Fixed: added a desktop workaround for YouTube error 153. The desktop player now identifies the app to YouTube.
+
 ## 1.7.1
 
 - YouTube links only, removed SoundCloud feature due to violation of their policies and added Youtube terms and services link. Removed the desktop workaround.
