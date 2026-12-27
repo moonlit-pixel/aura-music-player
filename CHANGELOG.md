@@ -2,7 +2,7 @@
 
 ## 1.7.1
 
-- YouTube links only, with terms links. Removed the desktop workaround.
+- YouTube links only, removed SoundCloud feature due to violation of their policies and added Youtube terms and services link. Removed the desktop workaround.
 
 ## 1.6.0
 
