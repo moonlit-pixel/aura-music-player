@@ -7,7 +7,21 @@ const VIEW_TYPE = "aura-player-view";
 const AUDIO_EXTENSIONS = new Set(["mp3", "m4a", "aac", "wav", "ogg", "opus", "flac", "webm"]);
 
 const EXT = "ext:";
-const nodeRequire = (name: string) => (window as unknown as { require(n: string): any }).require(name);
+interface Dirent { name: string; isDirectory(): boolean; isFile(): boolean; }
+interface FileHandle { read(into: Uint8Array, offset: number, length: number, position: number): Promise<{ bytesRead: number }>; close(): Promise<void>; }
+interface NodeFs {
+  statSync(path: string): unknown;
+  existsSync(path: string): boolean;
+  readdirSync(path: string, options: { withFileTypes: true }): Dirent[];
+  promises: {
+    readFile(path: string): Promise<Uint8Array<ArrayBuffer>>;
+    readdir(path: string, options: { withFileTypes: true }): Promise<Dirent[]>;
+    open(path: string, flags: string): Promise<FileHandle>;
+  };
+}
+interface NodePath { join(...parts: string[]): string; }
+interface NodeOs { homedir(): string; userInfo(): { username: string }; }
+const nodeRequire = <T,>(name: string): T => (window as unknown as { require(n: string): unknown }).require(name) as T;
 const G = "\u0000"; // marks built-in lists, so no playlist name can collide with them
 const FAVORITES = `${G}Favorites`, RECENT = `${G}recent`, PAGE = 100;
 type RepeatMode = "off" | "one" | "all";
@@ -112,7 +126,7 @@ export function readTags(b: Uint8Array): { title?: string; artist?: string; albu
 export function findImage(b: Uint8Array): { data: Uint8Array; type: string } | null {
   const pick = (start: number, end: number) => {
     const sig = chars(b, start, 12);
-    const type = sig.startsWith("\u00ff\u00d8\u00ff") ? "image/jpeg" : sig.startsWith("\u0089PNG") ? "image/png" : sig.startsWith("GIF8") ? "image/gif" : sig.substr(8) === "WEBP" ? "image/webp" : "";
+    const type = sig.startsWith("\u00ff\u00d8\u00ff") ? "image/jpeg" : sig.startsWith("\u0089PNG") ? "image/png" : sig.startsWith("GIF8") ? "image/gif" : sig.slice(8) === "WEBP" ? "image/webp" : "";
     return type && end <= b.length ? { data: b.slice(start, end), type } : null;
   };
   const picture = (p: number) => { // FLAC picture block
@@ -281,7 +295,7 @@ export default class AuraPlugin extends Plugin {
     });
     this.registerEvent(this.app.workspace.on("file-open", file => {
       const front = file && this.app.metadataCache.getFileCache(file)?.frontmatter;
-      const name = front?.["aura-playlist"];
+      const name: unknown = front?.["aura-playlist"];
       if (typeof name !== "string" || !this.data.playlists.some(p => p.name === name)) return;
       if (front?.["aura-autoplay"] === true) { if (this.data.context !== name || !this.started) void this.playPlaylist(name); return; }
       const message = createFragment();
@@ -469,7 +483,7 @@ export default class AuraPlugin extends Plugin {
   private async sourceFor(path: string): Promise<string> {
     if (!path.startsWith(EXT)) return this.app.vault.adapter.getResourcePath(path);
     try {
-      const data = await nodeRequire("fs").promises.readFile(path.slice(EXT.length));
+      const data = await nodeRequire<NodeFs>("fs").promises.readFile(path.slice(EXT.length));
       return URL.createObjectURL(new Blob([data]));
     } catch { new Notice(`Aura: ${path.slice(EXT.length)} is not accessible to the plugin.`); return ""; }
   }
@@ -483,7 +497,8 @@ export default class AuraPlugin extends Plugin {
   }
   async scanStorage() {
     if (!Platform.isDesktopApp) { new Notice("Aura: internal storage and other drives outside your vault are not accessible to the plugin on this device.", 10000); return; }
-    const fs = nodeRequire("fs"), join = nodeRequire("path").join, home: string = nodeRequire("os").homedir();
+    const fs = nodeRequire<NodeFs>("fs"), path_ = nodeRequire<NodePath>("path"), os = nodeRequire<NodeOs>("os"), home = os.homedir();
+    const join = (a: string, b: string) => path_.join(a, b);
     const denied = (drive: string) => new Notice(`Aura: ${drive} is not accessible to the plugin.`, 10000);
     const roots: string[] = [];
     if (Platform.isWin) {
@@ -493,7 +508,7 @@ export default class AuraPlugin extends Plugin {
       }
     } else {
       roots.push(home);
-      const user = nodeRequire("os").userInfo().username;
+      const user = os.userInfo().username;
       for (const base of Platform.isMacOS ? ["/Volumes"] : [`/media/${user}`, `/run/media/${user}`, "/mnt"]) {
         try { for (const e of fs.readdirSync(base, { withFileTypes: true })) if (e.isDirectory()) roots.push(join(base, e.name)); }
         catch (e) { if ((e as { code?: string }).code !== "ENOENT") denied(base); }
@@ -508,7 +523,7 @@ export default class AuraPlugin extends Plugin {
       const stack = [root];
       while (stack.length && !full) {
         const dir = stack.pop() as string;
-        let entries;
+        let entries: Dirent[];
         try { entries = await fs.promises.readdir(dir, { withFileTypes: true }); }
         catch { if (dir === root) denied(root); continue; }
         if (dir === root) scanned.push(root);
@@ -778,7 +793,7 @@ export default class AuraPlugin extends Plugin {
   }
   listTracks(name: string): string[] {
     const own = this.data.playlists.find(p => p.name === name && name !== "All Music");
-    const m = own ? null : name.match(/^\u0000(artist|album|folder|note):([\s\S]*)$/);
+    const m = own ? null : name.match(new RegExp(`^${G}(artist|album|folder|note):([\\s\\S]*)$`));
     if (m) return m[1] === "note" ? this.noteTracks(m[2]) : this.data.tracks.filter(t => this.groupOf(t, m[1]) === m[2]).map(t => t.path);
     const list = name === FAVORITES ? this.data.favorites : own?.tracks;
     return (list || this.data.tracks.map(t => t.path)).filter(p => !!this.findTrack(p));
@@ -885,7 +900,7 @@ export default class AuraPlugin extends Plugin {
     this.data.history = this.data.history.map(swap);
     this.data.queue = this.data.queue.map(swap);
     this.data.currentTrack = swap(this.data.currentTrack);
-    const swapList = (name: string) => name.replace(/^(\u0000(?:note|folder):)([\s\S]*)$/, (_, kind: string, path: string) => kind + swap(path));
+    const swapList = (name: string) => name.replace(new RegExp(`^(${G}(?:note|folder):)([\\s\\S]*)$`), (_, kind: string, path: string) => kind + swap(path));
     this.data.context = swapList(this.data.context); this.openList = swapList(this.openList);
     this.back = this.back.map(swap); this.forward = this.forward.map(swap);
     this.seen = new Set(Array.from(this.seen, swap)); this.anchor = swap(this.anchor);
@@ -1037,8 +1052,7 @@ export default class AuraPlugin extends Plugin {
       const frame = holder.createEl((webview ? "webview" : "iframe") as "iframe", { attr: webview
         ? { httpreferrer: "https://obsidian.md", title: "Link player" }
         : { allow: "autoplay; encrypted-media", referrerpolicy: "strict-origin-when-cross-origin", title: "Link player" } });
-      frame.style.width = "100%";
-      frame.style.height = sc ? "166px" : "220px";
+      frame.classList.add("aura-link-frame", sc ? "is-soundcloud" : "is-youtube");
       frame.setAttribute("src", src);
       stop.show();
     };
@@ -1129,11 +1143,11 @@ export class AuraView extends ItemView {
       [...new Set(this.plugin.data.tracks.map(t => this.plugin.groupOf(t, kind)))].sort().forEach(group => c.createEl("button", { cls: "aura-action", text: group }).addEventListener("click", () => this.toggleList(`${G}${kind}:${group}`)));
       return;
     }
-    const grouped = !playlist && /^\u0000(artist|album|folder):/.test(name);
+    const grouped = !playlist && new RegExp(`^${G}(artist|album|folder):`).test(name);
     if (!recent && !grouped && name !== FAVORITES && !playlist) return;
     const paths = recent ? this.plugin.data.history : grouped ? this.plugin.listTracks(name) : playlist ? playlist.tracks : this.plugin.data.favorites;
     const editable = !recent && !grouped && name !== "All Music";
-    c.createEl("h3", { cls: "aura-section-title", text: recent ? "Recently played" : playlist ? name : name.replace(/^\u0000(\w+:)?/, "") });
+    c.createEl("h3", { cls: "aura-section-title", text: recent ? "Recently played" : playlist ? name : name.replace(new RegExp(`^${G}(\\w+:)?`), "") });
     if (!recent) c.createEl("button", { cls: "aura-action", text: "Play all" }).addEventListener("click", () => void this.plugin.playPlaylist(name));
     if (!paths.length) c.createDiv({ cls: "aura-empty", text: "Nothing here yet. Add songs from the music library below." });
     let dragged = -1;

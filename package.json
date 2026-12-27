@@ -1,6 +1,6 @@
 {
   "name": "aura-music-player",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "description": "A persistent music player plugin for Obsidian",
   "scripts": {

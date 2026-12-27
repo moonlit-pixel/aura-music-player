@@ -81,3 +81,7 @@ button.aura-list-title { background: none; box-shadow: none; padding: 0; height:
 .aura-view .aura-section-actions, .aura-view .aura-track-row { flex-wrap: wrap; }
 .aura-view .aura-track-info { flex: 1 1 160px; }
 .is-mobile .aura-view .aura-btn, .is-mobile .aura-view .aura-tiny { min-width: 44px; min-height: 44px; }
+
+.aura-link-frame { display: flex; width: 100%; border: 0; }
+.aura-link-frame.is-soundcloud { height: 166px; }
+.aura-link-frame.is-youtube { height: 220px; }
