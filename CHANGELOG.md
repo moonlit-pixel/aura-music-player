@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.6.0
+
+- Added: play a YouTube or SoundCloud link from the sidebar or a note player, using their embedded players.
+- Fixed: the sidebar panel could open blank.
+
+## 1.5.2
+
+- Fixed: playing on launch with autoplay off, one bad file, embed Pause, restored embeds, play total, long queue, lists lost on upgrade, slow bulk imports.
+- Added: storage and drive scan (reads files outside the vault), sorting, M3U, favorite button, timer countdown, lock screen seek.
+- Add songs from your device on phone, tablet or desktop (copies them into your audio folder, or “Aura Music”)
+- Tests run on every push.
+
+## 1.5.1
+
+- Fixed cover art memory use, renaming the playing song, bad files, built-in list name clashes, tag reading, saving and import, embeds and narrow layout.
+- Large libraries are shown 100 rows at a time and rebuilds are merged.
+- Export saves a JSON file in the vault. Import asks first. Plays count after listening.
+- Narrowing the audio folder keeps earlier tracks and playlists; only scanning, search and new files are limited to the folder.
+
+## 1.5.0
+
+- Fixed FLAC/Ogg/Opus tags, search titles, note autoplay, sleep dropdown, renames, empty focus sessions.
+- Resume defaults to 10 minutes, skipped songs are not logged, play/pause no longer redraws the library.
+- With an audio folder set, only that folder is listed.
+
+- Lengths read during scan; JPEG, PNG, GIF and WebP art; resume for any length.
+- Album tags, album art, artist/album/folder views, automatic library additions, media keys, volume commands.
+- Note soundtracks (`aura-playlist`, `aura-autoplay` properties), notes as playlists, timestamp links, focus sessions, long-track resume, listening log.
+
+
+Also includes the 0.2 work:
+
+- Playback stays inside the chosen playlist; playlist, Favorites and Recently played views; editable queue; file menu actions.
+- Shuffle no longer repeats; Previous follows what was played; queued songs work with repeat one.
+- Search by tagged artist; embed controls stay current; safer import.
+
 ## 0.1.4
 - Releases are now built by GitHub Actions from a committed lockfile, with artifact attestations.
 

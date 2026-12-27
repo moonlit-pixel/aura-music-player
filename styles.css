@@ -75,3 +75,9 @@
 }
 .aura-action, .aura-card .aura-select { color: var(--text-normal); }
 .aura-view .aura-search { box-sizing: border-box; min-height: 36px; padding: 8px 12px; border-radius: 11px; color: var(--text-normal); border: 1px solid color-mix(in srgb, var(--text-normal) 12%, transparent); background-color: color-mix(in srgb, var(--background-primary) 45%, transparent); }
+button.aura-list-title { background: none; box-shadow: none; padding: 0; height: auto; cursor: pointer; }
+.aura-art { display: block; max-width: 100%; margin: 8px auto 0; border-radius: 8px; }
+.aura-embed.aura-card.is-compact { padding: 13px; }
+.aura-view .aura-section-actions, .aura-view .aura-track-row { flex-wrap: wrap; }
+.aura-view .aura-track-info { flex: 1 1 160px; }
+.is-mobile .aura-view .aura-btn, .is-mobile .aura-view .aura-tiny { min-width: 44px; min-height: 44px; }

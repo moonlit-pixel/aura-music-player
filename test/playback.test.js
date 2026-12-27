@@ -1,0 +1,65 @@
+const M=require('module'),o=M._load;M._load=(n,...a)=>n==='obsidian'?new Proxy({},{get:(_,k)=>k==='setIcon'?()=>{}:class{}}):o(n,...a);
+global.window={setTimeout,clearTimeout};global.activeDocument={querySelectorAll:()=>[]};
+const A=require('../main.js').default,assert=require('assert');
+(async()=>{
+const p=new A();p.app={vault:{adapter:{getResourcePath:x=>x}},workspace:{getLeavesOfType:()=>[]}};
+p.audio={currentTime:0,paused:true,play:async()=>{},pause(){},load(){},removeAttribute(){}};p.saveSoon=()=>{};
+p.data.tracks=['a','b','c','d'].map(x=>({path:x,title:x}));p.data.playlists=[{name:'P',tracks:['c','a','d']}];p.data.settings.repeat='off';
+const now=()=>p.data.currentTrack;
+await p.playPlaylist('P');await p.next();assert.equal(now(),'a');await p.next();assert.equal(now(),'d');await p.next(true);assert.equal(now(),'d');
+await p.previous();assert.equal(now(),'a');await p.next();assert.equal(now(),'d');
+p.toggleShuffle();p.data.context='';await p.playTrack('a','P');const got=[now()];await p.next();got.push(now());await p.next();got.push(now());assert.equal(new Set(got).size,3);await p.next(true);assert.equal(now(),got[2]);
+await p.previous();assert.equal(now(),got[1]);
+p.addToQueue('b');await p.next();assert.equal(now(),'b');
+console.log('playback tests passed');
+})();
+setTimeout(async()=>{const q=new A();q.data.tracks=[{path:'x/a.mp3',artist:'Z'},{path:'b.mp3'}];
+assert.deepEqual(q.listTracks('\0artist:Z'),['x/a.mp3']);assert.deepEqual(q.listTracks('\0folder:x'),['x/a.mp3']);console.log('group tests passed')},50);
+setTimeout(async()=>{const {findImage}=require('../main.js');
+const u=n=>{const x=Buffer.alloc(4);x.writeUInt32BE(n);return x};const png=Buffer.from([137,80,78,71,1,2]);
+const apic=Buffer.concat([Buffer.from('\0image/png\0\3\0','latin1'),png]);
+const mp3=Buffer.concat([Buffer.from('ID3\3\0\0\0\0\0'),Buffer.from([apic.length+10]),Buffer.from('APIC'),u(apic.length),Buffer.from([0,0]),apic,Buffer.alloc(5000,7)]);
+assert.equal(findImage(new Uint8Array(mp3)).data.length,png.length);
+const block=Buffer.concat([u(3),u(9),Buffer.from('image/png'),u(0),u(1),u(1),u(8),u(0),u(png.length),png]);
+const c='METADATA_BLOCK_PICTURE='+block.toString('base64');const len=Buffer.alloc(4);len.writeUInt32LE(c.length);const body=Buffer.concat([len,Buffer.from(c)]);
+const head=Buffer.alloc(27);head.write('OggS');head[26]=1;
+assert.equal(findImage(new Uint8Array(Buffer.concat([head,Buffer.from([body.length]),body]))).data.length,png.length);
+const q=new A();q.app={vault:{adapter:{getResourcePath:x=>x}},workspace:{getLeavesOfType:()=>[]}};q.saveSoon=()=>{};q.audio={currentTime:0,paused:true,play:async()=>{}};q.data.settings.resumeMinutes=0;q.data.tracks=[{path:'m',title:'m'},{path:'n',title:'n'}];q.data.currentTrack='';
+await q.playTrack('m','');q.audio.duration=200;q.audio.currentTime=50;await q.playTrack('n');
+assert.equal(q.data.tracks[0].at,50);assert.equal(q.data.tracks[1].at,undefined);
+q.audio.currentTime=0;await q.playTrack('m');assert.equal(q.audio.currentTime,50);console.log('art and resume tests passed')},100);
+setTimeout(()=>{const m={exports:require('../main.js')};
+const f=t=>{const l=Buffer.alloc(4);l.writeUInt32LE(t.length);return Buffer.concat([l,Buffer.from(t)])};
+const tags=m.exports.readTags(new Uint8Array(Buffer.concat([Buffer.from('fLaC'),f('albumartist=Various'),f('title=Song'),f('artist=Real')])));
+assert.equal(tags.title,'Song');assert.equal(tags.artist,'Real');console.log('tag tests passed')},200);
+setTimeout(async()=>{const q=new A();q.app={vault:{adapter:{getResourcePath:x=>x}},workspace:{getLeavesOfType:()=>[]}};q.saveSoon=()=>{};q.audio={currentTime:0,paused:true,play:async()=>{}};
+q.data.tracks=[{path:'d/a',title:'a'},{path:'d/b',title:'b'}];q.data.currentTrack='';
+await q.playTrack('d/a','\0folder:d');await q.playTrack('d/b');q.movePath('d','e');
+assert.equal(q.data.context,'\0folder:e');await q.previous();assert.equal(q.data.currentTrack,'e/a');
+q.data.playlists=[{name:'Empty',tracks:[]}];assert.equal(await q.playPlaylist('Empty'),false);console.log('rename and empty playlist tests passed')},300);
+setTimeout(async()=>{const q=new A();let src='';q.app={vault:{adapter:{getResourcePath:x=>'res:'+x}},workspace:{getLeavesOfType:()=>[]}};q.saveSoon=()=>{};
+q.audio={currentTime:0,paused:true,play:async()=>{},pause(){},load(){},removeAttribute(){},get src(){return src},set src(v){src=v}};
+q.data.tracks=['a','b','c'].map(x=>({path:x,title:x}));q.data.playlists=[{name:'Study: deep work',tracks:['b']},{name:'recent',tracks:['c']}];q.data.currentTrack='';
+assert.deepEqual(q.listTracks('Study: deep work'),['b']);assert.deepEqual(q.listTracks('recent'),['c']);
+await q.playTrack('a','');await q.playTrack('b');q.movePath('b','z');assert.equal(src,'res:z');assert.equal(q.findTrack('z').title,'z');
+await q.previous();q.removePath('z');await q.next();assert.equal(q.data.currentTrack,'c');
+q.setSleep=()=>{};q.importData({tracks:[],playlists:[],settings:{resumeMinutes:0}});assert.equal(q.data.schema,2);assert.equal(q.data.settings.resumeMinutes,0);
+// smoke test: the sidebar renders and updates against a stand-in DOM
+const el=()=>new Proxy({},{get:(o,k)=>k in o?o[k]:k==='value'?'':/^create/.test(k)?el:k==='querySelectorAll'?()=>[]:k==='querySelector'?()=>null:k==='classList'?{toggle(){}}:k==='dataset'?(o[k]={}):k==='then'?undefined:()=>{}});
+const V=require('../main.js').AuraView,v=new V({},q);v.plugin=q;v.contentEl=el();
+q.data.tracks=Array.from({length:250},(_,i)=>({path:'t'+i,title:'t'+i}));q.app.vault.getAbstractFileByPath=()=>null;q.data.queue=['t1'];
+for(const open of ['','\0recent','\0by:artist','Study: deep work']){q.openList=open;v.render();v.updateTrack();}
+console.log('report regression and view smoke tests passed')},400);
+setTimeout(async()=>{const q=new A();let n=0;q.app={vault:{adapter:{getResourcePath:x=>x}},workspace:{getLeavesOfType:()=>[]}};q.saveSoon=()=>{};q.audio={currentTime:0,paused:true,src:'',play:async()=>{},pause(){}};
+q.data.tracks=['a','ext:/m/b.mp3'].map(x=>({path:x,title:x}));q.data.currentTrack='';
+q.importM3U('L','#EXTM3U\n/m/b.mp3\nmissing.mp3');assert.deepEqual(q.data.playlists.pop().tracks,['ext:/m/b.mp3']);
+assert(q.searchVault!==undefined);
+await q.playTrack('a','');assert.equal(q.wanted,true);await q.stop();assert.equal(q.wanted,false);
+for(let i=0;i<60;i++){q.ensureTrack({path:'n'+i,basename:'n'+i,extension:'mp3'});}
+q.loadTags=async()=>{};q.refreshViews=()=>n++;await q.tagChain;assert(n<=4,'rebuilds '+n);console.log('1.5.2 tests passed')},500);
+setTimeout(async()=>{const q=new A(),made=[];q.saveSoon=()=>{};q.refreshViews=()=>{};q.loadTags=async()=>{};q.data.tracks=[];
+q.app={vault:{getAbstractFileByPath:x=>made.includes(x),createFolder:async()=>{},createBinary:async p=>{made.push(p);return{path:p,basename:'s',extension:'mp3'}}}};
+const f=name=>({name,arrayBuffer:async()=>new ArrayBuffer(1)});await q.copyIntoVault([f('a?.mp3'),f('a?.mp3'),f('x.txt')]);
+assert.deepEqual(made,['Aura Music/a_.mp3']);console.log('device import test passed')},600);
+
+if (/^  open\(/m.test(require('fs').readFileSync('src/main.ts','utf8'))) throw new Error('A view method named open() hides Obsidian\'s own');

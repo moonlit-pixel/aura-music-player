@@ -4,38 +4,131 @@ A persistent music player for Obsidian. Play the audio files in your vault from 
 
 Made by [moonlit-pixel](https://github.com/moonlit-pixel).
 
-> This is an early release. Try it on a copy of your vault first.
+## Audio formats
 
-## Features
+MP3, M4A, AAC, WAV, OGG, Opus, FLAC and WebM. Playback depends on what your device supports.
 
-### Playback
-- Play, pause, stop, previous, next and seek.
-- Previous restarts the track if more than 3 seconds have played.
-- Volume and playback speed from 0.5× to 2×.
-- Repeat off, repeat one or repeat all.
-- Shuffle across your whole library.
-- One audio engine shared by the sidebar and every note embed.
-- Remembers your last track and position. Autoplay on load is optional.
+## Storage, sorting and extras
 
-### Library
-- Scan the whole vault, or add from one audio folder.
-- Search every audio file in the vault by name or path, even before scanning.
-- Mark favorites.
-- Favorites and playlists follow renamed files.
-- Supports MP3, M4A, AAC, WAV, OGG, OPUS, FLAC and WEBM. Playback depends on your system's codecs.
+- Scan internal storage and connected drives for music (desktop only), with a message for any drive that is not accessible
+- Add songs from your device on phone, tablet or desktop (copies them into your audio folder, or “Aura Music”)
+- Sort the library by date added, title, artist or album
+- Import and export M3U playlists
+- Favorite button and sleep timer countdown on the player
+- Seek from the lock screen, where supported
 
-### Playlists and queue
-- Create, rename and delete playlists, and add tracks to them.
-- **All Music** holds your library.
-- Playing a playlist starts its first track. Next and previous then follow the library order.
-- Add tracks to **Up next**, which plays before anything else, or clear it.
+## Play from a link
 
-### Extras
-- Sleep timer: 5, 10, 15, 30, 45, 60 or 90 minutes. It turns off when Obsidian restarts.
-- Counts of tracks, plays and favorites.
-- Ribbon button and clickable status bar.
-- Export and import your library data as JSON.
-- Glass styling that follows your light or dark theme.
+Paste a YouTube or SoundCloud link at the top of the sidebar player. This needs internet, and some videos cannot be embedded.
+
+## Playback
+
+- Play, pause, stop, next, previous and seek
+- Previous restarts the song after 3 seconds, and otherwise follows what you played
+- Volume, plus playback speed from 0.5× to 2×
+- Shuffle without repeats
+- Repeat off, one or all
+- Sleep timer: 5, 10, 15, 25, 30, 45, 50, 60 or 90 minutes, with fade-out
+- Focus session: pick a playlist and 25, 50 or 90 minutes
+- Resume for long tracks (10 minutes by default, adjustable)
+- Media keys and lock screen controls, where supported
+
+## Playlists
+
+- Starts with “All Music” and “Focus”
+- Create, rename and delete playlists
+- Add, remove and reorder songs (arrows or drag)
+- Play a whole playlist
+- Favorites list
+- Recently played list
+
+## Queue
+
+- Play next or add to end
+- Move up, move down, remove or clear
+- Queued songs also play when repeat one is on
+
+## Library
+
+- Scan the whole vault or one audio folder
+- New audio files are added automatically
+- Renamed and deleted files are updated
+- Search by title, artist or file path
+- Artist, album and folder views
+- Title, artist and album tags from MP3, M4A, FLAC, OGG and Opus
+- Track length read during the scan
+- Cover art: embedded JPEG, PNG, GIF or WebP, or a `cover`, `folder` or `front` image
+- Right-click an audio file: play, play next or queue
+- Play counts and library totals
+
+## Notes
+
+- Embed the player with `![[Aura: Music-player]]`
+- Embed with options:
+
+````
+```aura-player
+title: Study music
+playlist: Focus
+compact: true
+```
+````
+
+- Give a note a playlist with the `aura-playlist` property
+- Start it automatically with `aura-autoplay: true`
+- Play a note’s audio links as a playlist
+- Copy a timestamp link that opens a track at that moment
+- Optional listening log in a daily note (skipped songs are left out)
+
+## Commands
+
+You can assign hotkeys to these.
+
+- Open Aura player
+- Play / pause
+- Stop playback
+- Next track
+- Previous track
+- Scan vault for audio
+- Toggle shuffle
+- Cycle repeat mode
+- Volume up
+- Volume down
+- Mute / unmute
+- Copy timestamp link
+- Start focus session
+- Play this note’s audio links
+
+## Settings
+
+- Default volume and playback speed
+- Default repeat mode
+- Autoplay when the plugin loads
+- Remember playback position
+- Show status bar
+- Audio folder
+- Sleep timer
+- Resume tracks longer than (minutes)
+- Listening log and log folder
+- Scan now
+- Export and import library data (JSON)
+
+## Interface
+
+- Sidebar player, ribbon icon and status bar
+- Follows your Obsidian theme
+
+## Not included
+
+Crossfade, gapless playback, equalizer, volume normalization, synced lyrics, smart playlists, and offline streaming.
+
+## Next and Previous
+
+Next plays the queue first, then follows the list you started from. Previous restarts a song after 3 seconds, otherwise it goes back through what you played.
+
+## Scanning storage outside your vault
+
+Choose **Scan storage** and confirm. On Windows, Aura scans every drive letter. On macOS and Linux it scans your home folder and mounted drives. System and hidden folders are skipped, and it stops at 20,000 songs. Aura only reads these files and sends nothing over the network. Phones and tablets do not allow this, and Aura says so.
 
 ## Installation
 
@@ -71,17 +164,9 @@ compact: true
 
 `compact` hides the volume, speed, shuffle, repeat and sleep controls.
 
-## Commands
-
-Open the command palette and search for **Aura**: open player, play or pause, stop, next, previous, scan vault, toggle shuffle and cycle repeat mode.
-
-## Settings
-
-Default volume, playback speed, repeat mode, autoplay, remember position, status bar, audio folder, sleep timer, scan, export and import. See [Configuration](docs/CONFIGURATION.md).
-
 ## Privacy
 
-No account, no network requests and no tracking. To find music, the plugin lists the files in your vault and keeps those with audio extensions. Your audio stays in your vault, and playlists and settings are saved in Obsidian's plugin data.
+Aura itself needs no account and does no tracking. It contacts YouTube or SoundCloud only when you play a link, using their embedded players, which have their own privacy policies. To find music, the plugin lists the files in your vault and keeps those with audio extensions. Your audio stays in your vault, and playlists and settings are saved in Obsidian's plugin data.
 
 ## Development
 
@@ -99,3 +184,7 @@ See [Troubleshooting](docs/TROUBLESHOOTING.md) or [open an issue](https://github
 ## License
 
 [MIT](LICENSE) © 2026 moonlit-pixel
+
+## File access
+
+Aura lists files to find audio. Set an audio folder to limit scanning and search to that folder; if it is blank, Aura lists the whole vault.
