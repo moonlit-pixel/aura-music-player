@@ -3,7 +3,10 @@
 ## 1.7.1
 
 - YouTube links only, removed SoundCloud feature due to violation of their policies and added Youtube terms and services link. Removed the desktop workaround.
-
+  
+## 1.7.0
+- Fixed player not opening in sidebar
+- 
 ## 1.6.0
 
 - Added: play a YouTube or SoundCloud link from the sidebar or a note player, using their embedded players.
