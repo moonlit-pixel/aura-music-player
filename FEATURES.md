@@ -121,4 +121,8 @@ Crossfade, gapless playback, equalizer, volume normalization, synced lyrics, sma
 
 ## Scanning storage outside your vault
 
-Choose **Scan storage** and confirm. On Windows, Aura scans every drive letter. On macOS and Linux it scans your home folder and mounted drives. System and hidden folders are skipped, and it stops at 20,000 songs. Aura only reads these files and makes no network requests. Phones and tablets do not allow this, and Aura says so.
+Choose **Scan storage** and confirm. On Windows, Aura scans every drive letter. On macOS and Linux it scans your home folder and mounted drives. System and hidden folders are skipped, and it stops at 20,000 songs. Aura only reads these files. Phones and tablets do not allow this, and Aura says so.
+
+## Playback through links
+- Aura can now also play songs through directly through Youtube links.
+- Aura plays songs through by using Youtube links by using Youtube's own player respecting their terms and services.
