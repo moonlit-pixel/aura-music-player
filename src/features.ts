@@ -37,6 +37,7 @@ const field = (el: HTMLElement, label: string, value = "", type = "text") => {
   const wrap = el.createEl("label", { cls: "aura-field", text: label });
   const input = wrap.createEl("input", { attr: { type } });
   input.value = value;
+  if (type === "checkbox") wrap.addClass("is-checkbox");
   return input;
 };
 const choose = (el: HTMLElement, label: string, options: [string, string][], value = "") => {
@@ -265,8 +266,8 @@ export class Features {
     catch { new Notice("Aura: export failed."); }
   }
   private pickJson(use: (raw: unknown) => void) {
-    pickFiles("application/json", false, async ([file]) => {
-      try { use(JSON.parse(await file.text())); } catch { new Notice("Aura: that file is not valid JSON."); }
+    pickFiles("application/json", false, ([file]) => {
+      void file.text().then(text => use(JSON.parse(text))).catch(() => { new Notice("Aura: that file is not valid JSON."); });
     });
   }
 
@@ -554,7 +555,7 @@ export class Features {
       if (area) s.addTextArea(t => t.setValue(o()[key]).onChange(v => set(key, v as never)));
       else s.addText(t => t.setValue(o()[key]).onChange(v => set(key, v as never)));
     } });
-    const slider = (key: Of<number>, name: string, min: number, max: number, desc?: string) => rows.push({ name, desc, render: s => { s.addSlider(v => v.setLimits(min, max, 1).setValue(o()[key]).setDynamicTooltip().onChange(n => set(key, n))); } });
+    const slider = (key: Of<number>, name: string, min: number, max: number, desc?: string) => rows.push({ name, desc, render: s => { s.addSlider(v => v.setLimits(min, max, 1).setValue(o()[key]).onChange(n => set(key, n))); } });
     const pick = (key: Of<string>, name: string, options: Record<string, string>, desc?: string) => rows.push({ name, desc, render: s => { s.addDropdown(d => d.addOptions(options).setValue(o()[key]).onChange(v => set(key, v as never))); } });
 
     heading("Transitions", ["crossfade"]);
@@ -580,7 +581,7 @@ export class Features {
       s.addButton(b => b.setButtonText("Delete my presets").onClick(() => set("presets", {})));
     } });
     BANDS.forEach((hz, i) => rows.push({ name: `${i === 0 ? "Bass, " : i === BANDS.length - 1 ? "Treble, " : ""}${hz >= 1000 ? `${hz / 1000} kHz` : `${hz} Hz`}`, render: s => {
-      s.addSlider(v => v.setLimits(-12, 12, 1).setValue(o().bands[i]).setDynamicTooltip().onChange(n => { o().bands[i] = n; this.changed(); }));
+      s.addSlider(v => v.setLimits(-12, 12, 1).setValue(o().bands[i]).onChange(n => { o().bands[i] = n; this.changed(); }));
     } }));
     toggle("limiter", "Limiter", "Reduces clipping when boosting.");
     toggle("normalize", "ReplayGain loudness", "Uses the gain stored in the file. Songs without it play unchanged. Needs effects on.");
@@ -624,7 +625,7 @@ export class Features {
       s.addButton(b => b.setButtonText("Export").onClick(() => void this.writeFile("aura-settings", { options: o() })));
       s.addButton(b => b.setButtonText("Import").onClick(() => this.pickJson(raw => {
         if (!raw || typeof raw !== "object" || !("options" in raw)) { new Notice("Aura: not an Aura settings file."); return; }
-        this.x.options = cleanExtra({ options: (raw as { options: unknown }).options }).options;
+        this.x.options = cleanExtra({ options: (raw).options }).options;
         this.changed(); new Notice("Aura: settings imported.");
       })));
     } });

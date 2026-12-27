@@ -1667,7 +1667,7 @@ class AuraSettingTab extends PluginSettingTab {
       void this.plugin.app.vault.adapter.write(path, JSON.stringify(this.plugin.data, null, 2)).then(() => new Notice(`Aura: saved ${path} in your vault.`), () => new Notice("Aura: export failed."));
     })); } },
       { name: "Import library data", desc: "Import an Aura JSON backup. This replaces current Aura library data.", render: (setting: Setting) => { setting.addButton(b => b.setButtonText("Import JSON").onClick(() => {
-      pickFiles("application/json", false, async ([file]) => {
+      pickFiles("application/json", false, ([file]) => { void (async () => {
         try {
           const parsed = JSON.parse(await file.text()) as Partial<AuraData>;
           if (!Array.isArray(parsed.tracks) || !Array.isArray(parsed.playlists)) throw new Error("Invalid Aura backup");
@@ -1679,7 +1679,7 @@ class AuraSettingTab extends PluginSettingTab {
             });
           }).open();
         } catch { new Notice("Aura: invalid JSON backup."); }
-      });
+      })(); });
     })); } },
     ];
   }

@@ -73,7 +73,7 @@ export function cleanExtra(raw: unknown): Extra {
     // only known fields survive, so an imported file can never replace a track's path
     overrides: Object.fromEntries(Object.entries(object(r.overrides)).map(([k, v]) => {
       const o = object(v), kept: Override = {};
-      for (const f of ["title", "artist", "album", "genre"] as const) if (text(o[f])) kept[f] = o[f] as string;
+      for (const f of ["title", "artist", "album", "genre"] as const) if (text(o[f])) kept[f] = o[f];
       if (finite(o.year)) kept.year = o.year;
       return [k, kept];
     })),

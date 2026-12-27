@@ -2,6 +2,13 @@
 
 ## Your notes are bored. So are you.
 
+![Aura playing a YouTube link in Obsidian](demo.gif)
+
+<p>
+  <img src="note-player.jpg" alt="Aura player inside a note" width="49%">
+  <img src="sidebar.jpg" alt="Aura player in the sidebar" width="49%">
+</p>
+
 You open Obsidian to think. Then you leave it to change a song, and the thought is gone.
 
 **Aura puts your music where your ideas already are.** Play your own songs or a YouTube link from the sidebar or right inside a note, without switching apps.

@@ -1,21 +1,22 @@
 # Changelog
 
+## 10.0.1
+
+- Fixed: code and style issues reported by the Obsidian review.
+
 ## 10.0.0 (major update)
 
 - Major update: this is a major version release. Review these notes before upgrading.
-- Changed: version bumped to 10.0.0.
-- Fixed: "repeat one" now repeats the current video inside a YouTube playlist.
-- Fixed: the player and status bar could say paused while a YouTube video was playing.
-- Changed: with a YouTube link open, seek, progress, play state, mute, speed, shuffle, repeat and media keys now control and follow the YouTube player.
-- Changed: the Ogg/Opus notice on iPhone and iPad now says iOS versions older than 18.7 may not play some Ogg or Opus files.
-
-## 1.9.0
-
+- Changes since 1.8.0, the last release:
 - Added: Now Playing tab, synced lyrics, visualizer, crossfade, equalizer, ReplayGain, smart playlists, ratings, tags, bookmarks, Insights, Pomodoro, multi-select, genres, more search filters and settings.
 - Changed: your data is backed up once to `data-backup-before-1.9.json` in the plugin folder before the upgrade.
 - Changed: M3U export asks before writing paths from outside the vault.
 - Changed: tags are read again on the next scan.
 - Known limits: no true gapless playback; no crossfade on iOS; lyrics files beside songs outside the vault are not found automatically.
+- Fixed: "repeat one" now repeats the current video inside a YouTube playlist.
+- Fixed: the player and status bar could say paused while a YouTube video was playing.
+- Changed: with a YouTube link open, seek, progress, play state, mute, speed, shuffle, repeat and media keys now control and follow the YouTube player.
+- Changed: the Ogg/Opus notice on iPhone and iPad now says iOS versions older than 18.7 may not play some Ogg or Opus files.
 
 ## 1.8.0
 

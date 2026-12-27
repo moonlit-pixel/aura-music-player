@@ -122,7 +122,7 @@ export class NowPlayingView extends ItemView {
     });
     const upcoming = p.data.queue.slice(0, 3).map(q => p.findTrack(q)?.title).filter(Boolean);
     parts.next.setText(upcoming.length ? `Up next: ${upcoming.join(", ")}` : "");
-    parts.art.empty(); parts.back.style.backgroundImage = ""; this.contentEl.style.removeProperty("--aura-art");
+    parts.art.empty(); parts.back.setCssStyles({ backgroundImage: "" }); this.contentEl.style.removeProperty("--aura-art");
     parts.lyrics.empty(); this.lines = []; this.rows = []; this.current = -2;
     this.contentEl.toggleClass("is-simple", o.simple);
     if (!t) return;
@@ -170,7 +170,7 @@ export class NowPlayingView extends ItemView {
   }
 
   private tick() {
-    const p = this.p, a = p.audio, path = p.data.currentTrack;
+    const p = this.p, path = p.data.currentTrack;
     if (path !== this.shown) { this.shown = path; void this.showTrack(); }
     const length = p.length, time = p.position;
     const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
